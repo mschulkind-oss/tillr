@@ -33,7 +33,6 @@ const (
 	StateGreenRefBehind    = heavy.StateGreenRefBehind
 	StateGreenRefAtTip     = heavy.StateGreenRefAtTip
 	StateGreenRefRewritten = heavy.StateGreenRefRewritten
-	StateRetired           = heavy.StateRetired
 
 	EventBeginProof       = heavy.EventBeginProof
 	EventFinishProof      = heavy.EventFinishProof
@@ -41,7 +40,6 @@ const (
 	EventAdvanceWatermark = heavy.EventAdvanceWatermark
 	EventEvaluateGreenRef = heavy.EventEvaluateGreenRef
 	EventAdvanceGreenRef  = heavy.EventAdvanceGreenRef
-	EventRetireLifecycle  = heavy.EventRetireLifecycle
 )
 
 type (
@@ -77,8 +75,6 @@ type (
 	Querier                = heavy.Querier
 	MilestoneCutoff        = heavy.MilestoneCutoff
 	CutoffState            = heavy.CutoffState
-	RetireLifecycleInput   = heavy.RetireLifecycleInput
-	RetireLifecycleOutput  = heavy.RetireLifecycleOutput
 	RewriteAbsorbed        = heavy.RewriteAbsorbed
 	State                  = heavy.State
 	TransitionResult       = heavy.TransitionResult

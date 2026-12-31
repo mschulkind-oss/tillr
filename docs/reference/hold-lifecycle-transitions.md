@@ -40,15 +40,20 @@ stateDiagram-v2
     unheld --> stale_base_restage: settle_stale_base [CanRestageStaleBase] (automatic)
     unheld --> stale_base_fault_held: settle_stale_base [MustHoldStaleBase] (automatic)
     triage_fault_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    triage_fault_held --> triage_fault_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    triage_fault_held --> triage_fault_held: admit_investigation [InvestigationNotCommitted] / AdmissionFailures < 2 / admission: failed (automatic)
+    triage_fault_held --> admission_exhausted: exhausted (AdmissionFailures >= 2)
     stale_base_fault_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    stale_base_fault_held --> stale_base_fault_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    stale_base_fault_held --> stale_base_fault_held: admit_investigation [InvestigationNotCommitted] / AdmissionFailures < 2 / admission: failed (automatic)
+    stale_base_fault_held --> admission_exhausted: exhausted (AdmissionFailures >= 2)
     non_retryable_fault_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    non_retryable_fault_held --> non_retryable_fault_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    non_retryable_fault_held --> non_retryable_fault_held: admit_investigation [InvestigationNotCommitted] / AdmissionFailures < 2 / admission: failed (automatic)
+    non_retryable_fault_held --> admission_exhausted: exhausted (AdmissionFailures >= 2)
     transient_fault_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    transient_fault_held --> transient_fault_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    transient_fault_held --> transient_fault_held: admit_investigation [InvestigationNotCommitted] / AdmissionFailures < 2 / admission: failed (automatic)
+    transient_fault_held --> admission_exhausted: exhausted (AdmissionFailures >= 2)
     candidate_fault_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    candidate_fault_held --> candidate_fault_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    candidate_fault_held --> candidate_fault_held: admit_investigation [InvestigationNotCommitted] / AdmissionFailures < 2 / admission: failed (automatic)
+    candidate_fault_held --> admission_exhausted: exhausted (AdmissionFailures >= 2)
     investigating --> cleared: settle_investigation (automatic)
     retry_refused --> unheld: withdraw_refused_retry / witness: refused_retry_withdrawn (automatic)
     unheld --> retry_authorized: authorize_retry [CanAuthorizeUnheldRetry] (manual)
@@ -71,18 +76,17 @@ stateDiagram-v2
     triage_fault_held --> triage_fault_held: evaluate_plan [PlanFaultHoldActive] / witness: hold_evaluated (observation)
     stale_base_fault_held --> stale_base_fault_held: evaluate_plan [PlanFaultHoldActive] / witness: hold_evaluated (observation)
     non_retryable_fault_held --> non_retryable_fault_held: evaluate_plan [PlanFaultHoldActive] / witness: hold_evaluated (observation)
-    unheld --> retry_refused: evaluate_plan [PlanRetryRefused] (automatic)
-    unheld --> retry_authorized: evaluate_plan [PlanRetryAuthorized] (automatic)
+    unheld --> retry_refused: evaluate_plan [PlanRetryRefused] (observation)
     retry_refused --> retry_refused: evaluate_plan [PlanRetryRefused] / witness: retry_refusal_retained (observation)
     retry_authorized --> retry_authorized: evaluate_plan [PlanRetryAuthorized] / witness: retry_ready_in_plan (observation)
     transient_fault_held --> cleared: dispatch_retry [DispatchRetrySupersedesTransientFault] (automatic)
     retry_authorized --> cleared: dispatch_retry [DispatchRetryUnheld] (automatic)
-    transient_fault_held --> cleared: clear_fault (manual)
-    candidate_fault_held --> cleared: clear_fault (manual)
-    triage_fault_held --> cleared: clear_fault (manual)
-    stale_base_fault_held --> cleared: clear_fault (manual)
-    non_retryable_fault_held --> cleared: clear_fault (manual)
-    investigating --> cleared: clear_fault (manual)
+    transient_fault_held --> cleared: clear_fault [CanClearFaultDirectly] (manual)
+    candidate_fault_held --> cleared: clear_fault [CanClearFaultDirectly] (manual)
+    triage_fault_held --> cleared: clear_fault [CanClearFaultDirectly] (manual)
+    stale_base_fault_held --> cleared: clear_fault [CanClearFaultDirectly] (manual)
+    non_retryable_fault_held --> cleared: clear_fault [CanClearFaultDirectly] (manual)
+    investigating --> cleared: clear_fault [CanClearFaultDirectly] (manual)
     unheld --> unheld: explain_status / witness: read_only_why_projection (observation)
     transient_fault_held --> transient_fault_held: explain_status / witness: read_only_why_projection (observation)
     candidate_fault_held --> candidate_fault_held: explain_status / witness: read_only_why_projection (observation)
@@ -96,6 +100,7 @@ stateDiagram-v2
     investigating --> recovery_exhausted: settle_typed_recovery [ExactRecoveryUnproved] (automatic)
     stale_base_restage --> [*]
     cleared --> [*]
+    admission_exhausted --> [*]
     recovery_exhausted --> [*]
 ```
 
@@ -114,6 +119,7 @@ stateDiagram-v2
 | `retry_authorized` | normal | — | — | Item has an active, unrefused operator retry authorization ready to plan or dispatch. |
 | `retry_refused` | role=fault | — | — | Derived from an active retry authorization whose acknowledgment does not match the run outcome (retry-judged or retry-unjudged); not an item-fault record. |
 | `cleared` | terminal | — | — | Fault hold or retry cycle has been cleared by dispatch, regate, or explicit fault clearing; no outgoing transitions are permitted. |
+| `admission_exhausted` | terminal | — | — | Investigation admission exhausted; the item stays held and the durable alert names the failed episode. |
 | `recovery_exhausted` | terminal | — | — | The recovery budget was consumed without the exact check or environment proof; the item stays open. |
 
 ## Actors
@@ -170,16 +176,16 @@ it. A failed admission never counts as progress.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `triage_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `triage_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `triage_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `stale_base_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `stale_base_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `stale_base_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `non_retryable_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `non_retryable_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `non_retryable_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `transient_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `transient_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `transient_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `candidate_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
-| `candidate_fault_held` | `admit_investigation(ItemID, FaultReason, Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `candidate_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `triage_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `triage_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationNotCommitted` | `AdmissionFailures < 2` (escalate -> `admission_exhausted`) | — | `triage_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `stale_base_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `stale_base_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationNotCommitted` | `AdmissionFailures < 2` (escalate -> `admission_exhausted`) | — | `stale_base_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `non_retryable_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `non_retryable_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationNotCommitted` | `AdmissionFailures < 2` (escalate -> `admission_exhausted`) | — | `non_retryable_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `transient_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `transient_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationNotCommitted` | `AdmissionFailures < 2` (escalate -> `admission_exhausted`) | — | `transient_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `candidate_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
+| `candidate_fault_held` | `admit_investigation(ItemID, FaultReason, Committed, AdmissionFailures)` | `InvestigationNotCommitted` | `AdmissionFailures < 2` (escalate -> `admission_exhausted`) | — | `candidate_fault_held` | `drain`, automatic, admission `failed` | `admitItemFaultTx in tools/tillr-drain/drain/item_fault.go` |
 
 ### investigation_settlement
 
@@ -237,8 +243,7 @@ re-evaluate a hold without changing it, so they are observations.
 | `triage_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanFaultHoldActive` | `hold_evaluated` | `HoldOnFaultInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `triage_fault_held` | `drain`, observation | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
 | `stale_base_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanFaultHoldActive` | `hold_evaluated` | `HoldOnFaultInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `stale_base_fault_held` | `drain`, observation | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
 | `non_retryable_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanFaultHoldActive` | `hold_evaluated` | `HoldOnFaultInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `non_retryable_fault_held` | `drain`, observation | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
-| `unheld` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryRefused` | — | `HoldRefusedRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_refused` | `drain`, automatic | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
-| `unheld` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryAuthorized` | — | `AllowRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_authorized` | `drain`, automatic | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+| `unheld` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryRefused` | — | `HoldRefusedRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_refused` | `view`, observation | `(*planner).planItems in tools/tillr-drain/internal/planner/plan.go` |
 | `retry_refused` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryRefused` | `retry_refusal_retained` | `HoldRefusedRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_refused` | `drain`, observation | `(*planner).planItems in tools/tillr-drain/internal/planner/plan.go` |
 | `retry_authorized` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryAuthorized` | `retry_ready_in_plan` | `AllowRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_authorized` | `drain`, observation | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
 
@@ -251,12 +256,12 @@ fault clearing transitions to the terminal cleared state.
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `transient_fault_held` | `dispatch_retry(ItemID, Action, RetryID, SupersedesRunID, FaultReason, FaultRunID, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `DispatchRetrySupersedesTransientFault` | — | `ClearTransientFaultOnDispatch` -> `{ClearFault, SupersedeWork}` | `cleared` | `drain`, automatic | `(*Loop).applyPlanRecorded in tools/tillr-drain/drain/pass.go` |
 | `retry_authorized` | `dispatch_retry(ItemID, Action, RetryID, SupersedesRunID, FaultReason, FaultRunID, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `DispatchRetryUnheld` | — | `ProceedWithRetryDispatch` -> `{ClearFault, SupersedeWork}` | `cleared` | `drain`, automatic | `(*Loop).applyPlanRecorded in tools/tillr-drain/drain/pass.go` |
-| `transient_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
-| `candidate_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
-| `triage_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
-| `stale_base_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
-| `non_retryable_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
-| `investigating` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `transient_fault_held` | `clear_fault(ItemID, FaultReason, By)` | `CanClearFaultDirectly` | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `candidate_fault_held` | `clear_fault(ItemID, FaultReason, By)` | `CanClearFaultDirectly` | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `triage_fault_held` | `clear_fault(ItemID, FaultReason, By)` | `CanClearFaultDirectly` | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `stale_base_fault_held` | `clear_fault(ItemID, FaultReason, By)` | `CanClearFaultDirectly` | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `non_retryable_fault_held` | `clear_fault(ItemID, FaultReason, By)` | `CanClearFaultDirectly` | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `investigating` | `clear_fault(ItemID, FaultReason, By)` | `CanClearFaultDirectly` | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator`, manual | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
 
 ### why_explanation
 
@@ -282,7 +287,7 @@ keeps its hold.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `stale_base_fault_held` | `restage_held_stale_base(ItemID, RunID, LaneClean, SnapshotHeld)` | `HeldStaleBaseRestageProven` | — | `RestageHeldStaleBase` -> `{Restage}` | `retry_authorized` | `drain`, automatic | `RestageLane in tools/tillr-drain/drain/recovery.go` |
+| `stale_base_fault_held` | `restage_held_stale_base(ItemID, RunID, LaneClean, WorkPreserved)` | `HeldStaleBaseRestageProven` | — | `RestageHeldStaleBase` -> `{Restage}` | `retry_authorized` | `drain`, automatic | `RestageLane in tools/tillr-drain/drain/recovery.go` |
 
 ### exact_recovery_settlement
 

@@ -212,23 +212,56 @@ func (l *Loop) appendItemFaultAt(tx *store.Tx, f ItemFault, pass bool) (int64, e
 		if isHoldItem {
 			return l.writeItemFaultRowsTx(tx, f)
 		}
+		var episode string
+		var failures int
+		if f.Reason != ReasonRetryCircuitBreaker {
+			episode, failures, err = investigationAdmissionFailures(tx.Reader(), f)
+			if err != nil {
+				return 0, err
+			}
+			// A pass or a repeated raise must not spend another admission after exhaustion.
+			if failures > 0 {
+				escalated, err := stepAdmission(res.To, f, false, failures)
+				if err != nil {
+					return 0, err
+				}
+				if escalated {
+					if prior := faults[f.ItemID]; prior.Seq != 0 && sameFault(prior, f) {
+						return prior.Seq, nil
+					}
+					f.AdmissionError = "investigation admission exhausted for this recovery episode"
+					return l.writeItemFaultRowsTx(tx, f)
+				}
+			}
+		}
 		seq, err := l.admitItemFaultTx(tx, f, faults)
 		if err == nil {
 			if f.Reason == ReasonRetryCircuitBreaker {
 				return seq, nil
 			}
-			if err := stepAdmission(res.To, f, true); err != nil {
+			if _, err := stepAdmission(res.To, f, true, failures); err != nil {
 				return 0, err
 			}
 			return seq, nil
 		}
-		// The admission rolled back: the fault stays open and unlinked, with the error the
-		// next pass retries from (retryItemFaultAdmissions).
-		if err := stepAdmission(res.To, f, false); err != nil {
-			return 0, err
-		}
 		f.AdmissionError = err.Error()
-		l.reportf("item %s: investigation admission failed, fault %s stays open unlinked: %v", f.ItemID, f.Reason, err)
+		if episode != "" {
+			at := l.cfg.Now().UTC()
+			if err := appendEpisodeEvent(tx, recoveryEpisodeKind, episode, f.ItemID, investigationAdmissionFailed, at); err != nil {
+				return 0, err
+			}
+			escalated, err := stepAdmission(res.To, f, false, failures+1)
+			if err != nil {
+				return 0, err
+			}
+			if escalated {
+				f.AdmissionError = "investigation admission exhausted: " + f.AdmissionError
+				if err := episodeAlert(tx, "recovery-episode:"+episode, f.ItemID, "investigation-admission-exhausted", at); err != nil {
+					return 0, err
+				}
+			}
+		}
+		l.reportf("item %s: investigation admission failed, fault %s stays open unlinked: %s\n", f.ItemID, f.Reason, f.AdmissionError)
 	}
 	return l.writeItemFaultRowsTx(tx, f)
 }
@@ -337,26 +370,27 @@ func (l *Loop) admitsAt(f ItemFault, pass bool) bool {
 	return admission.Admits(admission.FaultFacts{Reason: f.Reason, ItemID: f.ItemID, ClearKind: f.ClearKind, NonLanding: l.nonLanding})
 }
 
-// stepAdmission steps the hold lifecycle on the outcome of one admission transaction (design
-// section 8.6): the committed edge when the fault, its investigation, the hold and the
-// blocked_by edge were written together, otherwise the failed self-loop that leaves the fault
-// where it is and never counts as progress.
-func stepAdmission(from holdlifecycle.State, f ItemFault, committed bool) error {
+// stepAdmission routes the outcome of the savepoint using the committed episode counter.
+func stepAdmission(from holdlifecycle.State, f ItemFault, committed bool, failures int) (bool, error) {
+	var runEscalated *bool
 	if state := runrecovery.InvestigationFault(f.Reason); state != "" && f.Reason != ReasonRetryCircuitBreaker {
-		if _, err := runrecovery.Step(context.Background(), state, runrecovery.EventAdmitInvestigation,
-			runrecovery.AdmitInvestigationInput{Committed: committed}, runrecovery.DefaultHandlers{}); err != nil {
-			return fmt.Errorf("admit run recovery fault %q: %w", f.Reason, err)
+		res, err := runrecovery.Step(context.Background(), state, runrecovery.EventAdmitInvestigation,
+			runrecovery.AdmitInvestigationInput{Committed: committed, AdmissionFailures: failures}, runrecovery.DefaultHandlers{})
+		if err != nil {
+			return false, fmt.Errorf("admit run recovery fault %q: %w", f.Reason, err)
 		}
+		runEscalated = &res.Escalated
 	}
-	_, err := holdlifecycle.Step(context.Background(), from, holdlifecycle.EventAdmitInvestigation, holdlifecycle.AdmitInvestigationInput{
-		ItemID:      f.ItemID,
-		FaultReason: f.Reason,
-		Committed:   committed,
+	res, err := holdlifecycle.Step(context.Background(), from, holdlifecycle.EventAdmitInvestigation, holdlifecycle.AdmitInvestigationInput{
+		ItemID: f.ItemID, FaultReason: f.Reason, Committed: committed, AdmissionFailures: failures,
 	}, holdlifecycle.DefaultHandlers{})
 	if err != nil {
-		return fmt.Errorf("admit investigation for fault %q through hold lifecycle: %w", f.Reason, err)
+		return false, fmt.Errorf("admit investigation for fault %q through hold lifecycle: %w", f.Reason, err)
 	}
-	return nil
+	if runEscalated != nil && *runEscalated != res.Escalated {
+		return false, fmt.Errorf("investigation admission bounds disagree for fault %q", f.Reason)
+	}
+	return res.Escalated, nil
 }
 
 // admitItemFaultTx admits a fault to its investigation in one savepoint: the investigation item
@@ -830,8 +864,17 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 	if f.Seq != seq {
 		return ItemFault{}, Usagef("item %q has fault %d, not %d; inspect waiting again", itemID, f.Seq, seq)
 	}
-	if f.Reason == reasonVerifyTriage {
-		return ItemFault{}, Usagef("item %q is held for verifier triage; %s", itemID, f.ClearCommand(""))
+	state := holdlifecycle.ClassifyFaultState(f.Reason)
+	if f.ClearKind == "item" && f.ClearItem != "" {
+		state = holdlifecycle.StateInvestigating
+	}
+	if _, err := holdlifecycle.Step(context.Background(), state, holdlifecycle.EventClearFault, holdlifecycle.ClearFaultInput{
+		ItemID: itemID, FaultReason: f.Reason, By: by,
+	}, holdlifecycle.DefaultHandlers{}); err != nil {
+		if f.Reason == reasonVerifyTriage {
+			return ItemFault{}, Usagef("item %q is held for verifier triage; %s", itemID, f.ClearCommand(""))
+		}
+		return ItemFault{}, err
 	}
 	part, partErr := statepartition.PartitionSnapshotForItems(tx.Reader(), []string{itemID})
 	if partErr != nil {

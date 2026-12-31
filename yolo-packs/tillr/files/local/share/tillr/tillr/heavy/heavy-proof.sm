@@ -6,50 +6,65 @@ machine heavy_proof
     proof conditionals with a statically verified transition graph and
     compile-time checked Go Handlers/Step router.
 
+actor drain trigger=automatic
+actor view  trigger=observation
+
 state unjudged initial
   rationale: This attempt has not yet started or reused a verdict.
 
 state running wait owner=drain timeout=30m escalate=faulted locks=heavy_lock,heavy_running_lock
   rationale: A trunk proof attempt holds heavy.lock and heavy-running.lock while judging the current tip.
 
-state green
+state green terminal
   rationale: The trunk proof run passed at the judged tip.
 
-state red
+state red terminal
   rationale: The trunk proof run failed on one or more required checks at the judged tip.
 
-state unknown
+state unknown terminal
   rationale: The trunk proof outcome is inconclusive (e.g. CAS refused, tip left trunk, or unavailable check).
 
-state superseded
+state superseded terminal
   rationale: The trunk tip changed before the proof could settle. Old repair receipts do not authorize proof of a different tip.
 
-state faulted held
+state faulted held role=fault
   rationale: The trunk proof attempt failed due to a runner fault, unconfirmed cleanup, or timeout escalation.
 
 state wm_unknown initial
   rationale: Per-check watermark (the persisted per-check verdict record in check-watermarks.json) has no green or red verdict yet, or was marked unknown.
 
-state wm_green
+state wm_green initial
   rationale: Per-check watermark is green at GreenCommit, with its effective read scope (the union of declared and observed path patterns the check reads) recorded.
 
-state wm_red
+state wm_red initial
   rationale: Per-check watermark is red since RedSinceCommit, with its observed and effective read scope (the path patterns the check reads) recorded.
 
 state green_ref_absent initial
   rationale: refs/tillr/green does not exist yet.
 
-state green_ref_behind
+state green_ref_behind initial
   rationale: refs/tillr/green exists and is a strict ancestor of the trunk tip.
 
-state green_ref_at_tip
+state green_ref_at_tip initial
   rationale: refs/tillr/green matches the trunk tip commit.
 
-state green_ref_rewritten
+state green_ref_rewritten initial
   rationale: refs/tillr/green is not an ancestor of the trunk tip because trunk history was rewritten.
 
-state retired terminal
-  rationale: Proof, watermark, and green-ref lifecycle is retired on shutdown; no outgoing transitions are permitted.
+state fault_escalated terminal
+  rationale: This failed attempt has published the durable heavy-fault alarm. It cannot produce a verdict; any later reproof is a separate attempt.
+
+state status_projected terminal
+  rationale: The read-only status request produced its display result without starting a proof.
+
+state watermark_evaluated terminal
+  rationale: The watermark calculation returned the next record to its caller.
+
+state green_ref_evaluated terminal
+  rationale: The read-only status request evaluated the observed green ref.
+
+state green_ref_advance_decided terminal
+  rationale: The advance calculation returned a CAS target or a refusal; the caller performs any CAS.
 
 event begin_proof
   input  { TipSHA string, BaseSHA string, LockBusy bool, ExclusiveActive bool, RestartPending bool, CadenceDue bool, CleanupUnconfirmed bool, TipEqualsBase bool, ReusedRed bool }
@@ -75,9 +90,8 @@ event advance_green_ref
   input  { OldGreen string, CandidateGreen string, TipCommit string, IsAncestorOfOld bool }
   output { ShouldAdvance bool, TargetCommit string, CASOld string }
 
-event retire_lifecycle
-  input  { Reason string }
-  output { Retired bool }
+event escalate_fault
+  input  { TipSHA string, Detail string }
 
 subsystem trunk_proof_lifecycle
   rationale:
@@ -160,35 +174,41 @@ subsystem trunk_proof_lifecycle
     witness "proof_verdict_unknown"
     code    "(HeavyRunner).RunAttempt in tools/tillr-drain/heavyrun/heavy.go"
 
-  from unjudged on project_status -> running
+  from faulted on escalate_fault -> fault_escalated
+    effect PublishHeavyFault
+    actor  drain
+    code   "RecordHeavyFault in tools/tillr-drain/internal/storelog/events.go"
+    rationale: Publish the alarm as soon as the attempt fails, without depending on whether a later proof is eligible.
+
+  from unjudged on project_status -> status_projected
     guard   IsStatusActiveRunning
     effect  ProjectRunningStatus
     actor   view
     witness "status_running_projected"
     code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
 
-  from unjudged on project_status -> green
+  from unjudged on project_status -> status_projected
     guard   IsStatusRunGreen
     effect  ProjectRunStatus
     actor   view
     witness "status_green_projected"
     code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
 
-  from unjudged on project_status -> red
+  from unjudged on project_status -> status_projected
     guard   IsStatusRunRed
     effect  ProjectRunStatus
     actor   view
     witness "status_red_projected"
     code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
 
-  from unjudged on project_status -> unknown
+  from unjudged on project_status -> status_projected
     guard   IsStatusRunUnknown
     effect  ProjectRunStatus
     actor   view
     witness "status_unknown_projected"
     code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
 
-  from unjudged on project_status -> unjudged
+  from unjudged on project_status -> status_projected
     guard   IsStatusUnjudged
     effect  ProjectUnjudgedStatus
     actor   view
@@ -202,84 +222,84 @@ subsystem per_check_watermarks
     a prior green watermark at a newer trunk commit when no changed path
     since the prior commit overlaps the check's effective read scope).
 
-  from wm_unknown on advance_watermark -> wm_green
+  from wm_unknown on advance_watermark -> watermark_evaluated
     guard   IsWatermarkPass
     effect  ApplyWatermarkPass
     actor   drain
     witness "watermark_proved_green"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_unknown on advance_watermark -> wm_red
+  from wm_unknown on advance_watermark -> watermark_evaluated
     guard   IsWatermarkFail
     effect  ApplyWatermarkFail
     actor   drain
     witness "watermark_marked_red"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_unknown on advance_watermark -> wm_unknown
+  from wm_unknown on advance_watermark -> watermark_evaluated
     guard   IsWatermarkUnknownOrCarryNoop
     effect  KeepOrMarkWatermarkUnknown
     actor   drain
     witness "watermark_unknown_evaluated"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_green on advance_watermark -> wm_green
+  from wm_green on advance_watermark -> watermark_evaluated
     guard   IsWatermarkPass
     effect  ApplyWatermarkPass
     actor   drain
     witness "watermark_proved_green"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_green on advance_watermark -> wm_green
+  from wm_green on advance_watermark -> watermark_evaluated
     guard   CanCarryForwardWatermark
     effect  CarryForwardWatermark
     actor   drain
     witness "watermark_carried_forward_no_overlap"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_green on advance_watermark -> wm_green
+  from wm_green on advance_watermark -> watermark_evaluated
     guard   IsWatermarkCarrySkipped
     effect  KeepPriorWatermark
     actor   drain
     witness "watermark_carry_skipped"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_green on advance_watermark -> wm_red
+  from wm_green on advance_watermark -> watermark_evaluated
     guard   IsWatermarkFail
     effect  ApplyWatermarkFail
     actor   drain
     witness "watermark_marked_red"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_green on advance_watermark -> wm_unknown
+  from wm_green on advance_watermark -> watermark_evaluated
     guard   IsWatermarkUnknown
     effect  ApplyWatermarkUnknown
     actor   drain
     witness "watermark_marked_unknown"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_red on advance_watermark -> wm_green
+  from wm_red on advance_watermark -> watermark_evaluated
     guard   IsWatermarkPass
     effect  ApplyWatermarkPass
     actor   drain
     witness "watermark_repaired_green"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_red on advance_watermark -> wm_red
+  from wm_red on advance_watermark -> watermark_evaluated
     guard   IsWatermarkFail
     effect  ApplyWatermarkFail
     actor   drain
     witness "watermark_red_retained"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_red on advance_watermark -> wm_red
+  from wm_red on advance_watermark -> watermark_evaluated
     guard   IsWatermarkCarrySkipped
     effect  KeepPriorWatermark
     actor   drain
     witness "watermark_red_no_carry"
     code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
 
-  from wm_red on advance_watermark -> wm_unknown
+  from wm_red on advance_watermark -> watermark_evaluated
     guard   IsWatermarkUnknown
     effect  ApplyWatermarkUnknown
     actor   drain
@@ -292,232 +312,86 @@ subsystem green_ref_lifecycle
     when all active required heavy checks have proved green commits along
     trunk first-parent history.
 
-  from green_ref_absent on evaluate_green_ref -> green_ref_absent
+  from green_ref_absent on evaluate_green_ref -> green_ref_evaluated
     guard   IsGreenCommitEmpty
     effect  MarkGreenAbsent
     actor   view
     witness "green_ref_absent_evaluated"
     code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
 
-  from green_ref_absent on evaluate_green_ref -> green_ref_at_tip
+  from green_ref_absent on evaluate_green_ref -> green_ref_evaluated
     guard   IsGreenAtTip
     effect  MarkGreenAtTip
     actor   view
     witness "green_ref_at_tip_evaluated"
     code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
 
-  from green_ref_absent on evaluate_green_ref -> green_ref_behind
+  from green_ref_absent on evaluate_green_ref -> green_ref_evaluated
     guard   IsGreenBehindTip
     effect  MarkGreenBehind
     actor   view
     witness "green_ref_behind_evaluated"
     code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
 
-  from green_ref_absent on evaluate_green_ref -> green_ref_rewritten
+  from green_ref_absent on evaluate_green_ref -> green_ref_evaluated
     guard   IsGreenRewritten
     effect  MarkGreenRewritten
     actor   view
     witness "green_ref_rewritten_evaluated"
     code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
 
-  from green_ref_behind on evaluate_green_ref -> green_ref_at_tip
-    guard   IsGreenAtTip
-    effect  MarkGreenAtTip
-    actor   view
-    witness "green_ref_at_tip_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_behind on evaluate_green_ref -> green_ref_behind
-    guard   IsGreenBehindTip
-    effect  MarkGreenBehind
-    actor   view
-    witness "green_ref_behind_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_behind on evaluate_green_ref -> green_ref_rewritten
-    guard   IsGreenRewritten
-    effect  MarkGreenRewritten
-    actor   view
-    witness "green_ref_rewritten_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_at_tip on evaluate_green_ref -> green_ref_at_tip
-    guard   IsGreenAtTip
-    effect  MarkGreenAtTip
-    actor   view
-    witness "green_ref_at_tip_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_at_tip on evaluate_green_ref -> green_ref_behind
-    guard   IsGreenBehindTip
-    effect  MarkGreenBehind
-    actor   view
-    witness "green_ref_behind_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_at_tip on evaluate_green_ref -> green_ref_rewritten
-    guard   IsGreenRewritten
-    effect  MarkGreenRewritten
-    actor   view
-    witness "green_ref_rewritten_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_rewritten on evaluate_green_ref -> green_ref_at_tip
-    guard   IsGreenAtTip
-    effect  MarkGreenAtTip
-    actor   view
-    witness "green_ref_at_tip_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_rewritten on evaluate_green_ref -> green_ref_behind
-    guard   IsGreenBehindTip
-    effect  MarkGreenBehind
-    actor   view
-    witness "green_ref_behind_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_rewritten on evaluate_green_ref -> green_ref_rewritten
-    guard   IsGreenRewritten
-    effect  MarkGreenRewritten
-    actor   view
-    witness "green_ref_rewritten_evaluated"
-    code    "ReadStatusForBranch in tools/tillr/heavy/status.go"
-
-  from green_ref_absent on advance_green_ref -> green_ref_at_tip
+  from green_ref_absent on advance_green_ref -> green_ref_advance_decided
     guard   CanAdvanceGreenToTip
     effect  AdvanceGreenRef
     actor   drain
     witness "green_ref_advanced_to_tip"
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
 
-  from green_ref_absent on advance_green_ref -> green_ref_behind
+  from green_ref_absent on advance_green_ref -> green_ref_advance_decided
     guard   CanAdvanceGreenBehindTip
     effect  AdvanceGreenRef
     actor   drain
     witness "green_ref_advanced_monotonically"
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
 
-  from green_ref_absent on advance_green_ref -> green_ref_absent
+  from green_ref_absent on advance_green_ref -> green_ref_advance_decided
     guard   CannotAdvanceGreenRef
     effect  SkipGreenRefAdvance
     actor   drain
     witness "green_ref_advance_blocked"
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
 
-  from green_ref_behind on advance_green_ref -> green_ref_at_tip
+  from green_ref_behind on advance_green_ref -> green_ref_advance_decided
     guard   CanAdvanceGreenToTip
     effect  AdvanceGreenRef
     actor   drain
     witness "green_ref_advanced_to_tip"
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
 
-  from green_ref_behind on advance_green_ref -> green_ref_behind
+  from green_ref_behind on advance_green_ref -> green_ref_advance_decided
     guard   CanAdvanceGreenBehindTip
     effect  AdvanceGreenRef
     actor   drain
     witness "green_ref_advanced_monotonically"
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
 
-  from green_ref_behind on advance_green_ref -> green_ref_behind
+  from green_ref_behind on advance_green_ref -> green_ref_advance_decided
     guard   CannotAdvanceGreenRef
     effect  SkipGreenRefAdvance
     actor   drain
     witness "green_ref_advance_blocked"
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
 
-  from green_ref_at_tip on advance_green_ref -> green_ref_at_tip
+  from green_ref_at_tip on advance_green_ref -> green_ref_advance_decided
     guard   CannotAdvanceGreenRef
     effect  SkipGreenRefAdvance
     actor   drain
     witness "green_ref_already_at_tip"
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
 
-  from green_ref_rewritten on advance_green_ref -> green_ref_at_tip
-    guard   CanAdvanceGreenToTip
-    effect  AdvanceGreenRef
-    actor   drain
-    witness "green_ref_advanced_to_tip"
-    code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
-
-  from green_ref_rewritten on advance_green_ref -> green_ref_behind
-    guard   CanAdvanceGreenBehindTip
-    effect  AdvanceGreenRef
-    actor   drain
-    witness "green_ref_advanced_monotonically"
-    code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
-
-  from green_ref_rewritten on advance_green_ref -> green_ref_rewritten
+  from green_ref_rewritten on advance_green_ref -> green_ref_advance_decided
     guard   CannotAdvanceGreenRef
     effect  SkipGreenRefAdvance
     actor   drain
     witness "green_ref_advance_blocked"
-    code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
-
-subsystem lifecycle_retirement
-  rationale:
-    Retires non-terminal heavy-proof, watermark, and green-ref states cleanly to the terminal retired state.
-
-  from unjudged on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go"
-
-  from green on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go"
-
-  from red on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go"
-
-  from unknown on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go"
-
-  from superseded on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go"
-
-  from faulted on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go"
-
-  from wm_unknown on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
-
-  from wm_green on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
-
-  from wm_red on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "AdvanceWatermark in tools/tillr/heavy/watermarks.go"
-
-  from green_ref_absent on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
-
-  from green_ref_behind on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
-
-  from green_ref_at_tip on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
-
-  from green_ref_rewritten on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"

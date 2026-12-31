@@ -65,7 +65,7 @@ func TestRefusedRetryWithdrawsToUnheld(t *testing.T) {
 	h := DefaultHandlers{}
 	in := EvaluatePlanInput{ItemID: "item-1", HasRetry: true, RetryID: "retry-1", RetryRefusal: ReasonRetryUnjudged}
 	refused, err := Step(ctx, StateUnheld, EventEvaluatePlan, in, h)
-	if err != nil || refused.To != StateRetryRefused || refused.Actor != "drain" {
+	if err != nil || refused.To != StateRetryRefused || refused.Actor != "view" {
 		t.Fatalf("evaluate refused retry: res=%+v err=%v", refused, err)
 	}
 	res, err := Step(ctx, refused.To, EventWithdrawRefusedRetry, WithdrawRefusedRetryInput{
@@ -118,9 +118,14 @@ func TestInvestigatingKeepsManualEdges(t *testing.T) {
 		t.Fatalf("regate from investigating: res=%+v err=%v", res, err)
 	}
 
-	res, err = Step(ctx, StateInvestigating, EventClearFault, ClearFaultInput{ItemID: "item-1", FaultReason: ReasonVerifyTriage, By: "operator"}, h)
-	if err != nil || res.To != StateCleared || res.Actor != "operator" {
-		t.Fatalf("clear_fault from investigating: res=%+v err=%v", res, err)
+	for _, state := range []State{StateInvestigating, StateTriageFaultHeld} {
+		if _, err := Step(ctx, state, EventClearFault, ClearFaultInput{ItemID: "item-1", FaultReason: ReasonVerifyTriage, By: "operator"}, h); !errors.Is(err, ErrUndeclaredTransition) {
+			t.Fatalf("direct clear of verifier triage from %s: %v", state, err)
+		}
+		res, err := Step(ctx, state, EventClearFault, ClearFaultInput{ItemID: "item-1", FaultReason: ReasonStageFailed, By: "operator"}, h)
+		if err != nil || res.To != StateCleared || res.Actor != "operator" {
+			t.Fatalf("direct clear of stage fault from %s: res=%+v err=%v", state, res, err)
+		}
 	}
 }
 

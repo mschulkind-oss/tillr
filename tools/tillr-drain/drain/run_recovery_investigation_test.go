@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
@@ -12,6 +13,74 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestPilotRunRecoveryInvestigationAdmissionExhaustsAcrossRestart(t *testing.T) {
+	for _, reason := range []string{ReasonRunLinkMissing, ReasonRunUnjudged, ReasonRepeatingCall, ReasonStageFailed} {
+		t.Run(reason, func(t *testing.T) {
+			const id = "item-a"
+			f, l := passFixture(t, id)
+			admissionLoop(t, f, l)
+			fault := ItemFault{ItemID: id, RunID: "run-item-a-a1-n1", Reason: reason, Detail: "test admission failure"}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`CREATE TRIGGER refuse_investigation_edge BEFORE INSERT ON item_edges WHEN NEW.item_id='item-a'
+					BEGIN SELECT RAISE(ABORT, 'test edge refusal'); END`); err != nil {
+					return err
+				}
+				_, err := l.appendItemFaultTx(tx, fault)
+				return err
+			})
+			if err := l.retryItemFaultAdmissions(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			exhausted, held := activeFault(t, f, id)
+			if !held || exhausted.ClearItem != "" || !strings.Contains(exhausted.AdmissionError, "exhausted") {
+				t.Fatalf("expected held, exhausted fault, got %+v (held=%v)", exhausted, held)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`DROP TRIGGER refuse_investigation_edge`)
+				return err
+			})
+			restarted := &Loop{cfg: l.cfg}
+			if err := restarted.retryItemFaultAdmissions(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				seq, err := restarted.appendItemFaultTx(tx, fault)
+				if err == nil && seq != exhausted.Seq {
+					t.Fatalf("repeated raise created fault %d after exhaustion at %d", seq, exhausted.Seq)
+				}
+				return err
+			})
+			fixtureRead(t, f, func(r *store.Reader) error {
+				episode, failures, err := investigationAdmissionFailures(r, fault)
+				if err != nil {
+					return err
+				}
+				var alerts int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, invariants.AlertKind, "recovery-episode:"+episode).Scan(&alerts); err != nil {
+					return err
+				}
+				if failures != 2 || alerts != 1 {
+					t.Fatalf("episode after restart: %d failures and %d alerts, want 2 and 1", failures, alerts)
+				}
+				return nil
+			})
+			if got, held := activeFault(t, f, id); !held || got.Seq != exhausted.Seq || got.ClearItem != "" {
+				t.Fatalf("restart changed exhausted fault: %+v (held=%v)", got, held)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET generation=generation+1 WHERE item_id=?`, id)
+				return err
+			})
+			if err := restarted.retryItemFaultAdmissions(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got, held := activeFault(t, f, id); !held || got.ClearItem == "" || got.AdmissionError != "" {
+				t.Fatalf("new lifetime did not admit: %+v (held=%v)", got, held)
+			}
+		})
+	}
+}
 
 func TestRunRecoveryHeldStatesAdmit(t *testing.T) {
 	for _, reason := range []string{ReasonRunLinkMissing, ReasonRunUnjudged, ReasonRepeatingCall} {

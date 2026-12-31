@@ -2,6 +2,7 @@ package heavy
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -367,8 +368,8 @@ func (DefaultHandlers) SkipGreenRefAdvance(_ context.Context, _ AdvanceGreenRefI
 
 // --- Release-mode guards & effects ---
 
-func (DefaultHandlers) RetireLifecycle(_ context.Context, _ RetireLifecycleInput) (RetireLifecycleOutput, error) {
-	return RetireLifecycleOutput{Retired: true}, nil
+func (DefaultHandlers) PublishHeavyFault(_ context.Context, _ EscalateFaultInput) (EscalateFaultOutput, error) {
+	return EscalateFaultOutput{}, errors.New("heavy fault escalation requires a durable writer")
 }
 
 // WatermarkStateForStatus maps a CheckWatermark.Status string to its statemap State.

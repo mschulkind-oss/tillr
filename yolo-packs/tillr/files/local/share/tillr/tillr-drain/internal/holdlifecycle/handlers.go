@@ -53,7 +53,7 @@ func (DefaultHandlers) RestageStaleBase(_ context.Context, _ SettleStaleBaseInpu
 // HeldStaleBaseRestageProven is the guard of restaging a stale base that is already held (operating
 // ruling 3.11): the lane must be clean and its unlanded work must be saved in the run snapshot.
 func (DefaultHandlers) HeldStaleBaseRestageProven(_ context.Context, in RestageHeldStaleBaseInput) (bool, error) {
-	return in.LaneClean && in.SnapshotHeld, nil
+	return in.LaneClean && in.WorkPreserved, nil
 }
 
 // RestageHeldStaleBase is the effect of restaging a held stale base: the hold clears for one retry.
@@ -232,6 +232,10 @@ func (DefaultHandlers) ClearTransientFaultOnDispatch(_ context.Context, in Dispa
 
 func (DefaultHandlers) ProceedWithRetryDispatch(_ context.Context, _ DispatchRetryInput) (DispatchRetryOutput, error) {
 	return DispatchRetryOutput{}, nil
+}
+
+func (DefaultHandlers) CanClearFaultDirectly(_ context.Context, in ClearFaultInput) (bool, error) {
+	return in.FaultReason != ReasonVerifyTriage, nil
 }
 
 func (DefaultHandlers) ClearActiveFault(_ context.Context, _ ClearFaultInput) (ClearFaultOutput, error) {

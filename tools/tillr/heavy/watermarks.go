@@ -242,20 +242,18 @@ func WatermarkScopesOverlap(candidatePaths []string, wm CheckWatermark) (bool, [
 // AdvanceWatermark is the pure state transition for one check's watermark,
 // routed through the statemap-generated Step router.
 func AdvanceWatermark(prior CheckWatermark, tip, tipTree string, changedSincePrior []string, verdict WatermarkVerdict, now time.Time) CheckWatermark {
-	tr, err := Step(
-		context.Background(),
-		WatermarkStateForStatus(prior.Status),
-		EventAdvanceWatermark,
-		AdvanceWatermarkInput{
-			Prior:             prior,
-			Tip:               tip,
-			TipTree:           tipTree,
-			ChangedSincePrior: changedSincePrior,
-			Verdict:           verdict,
-			NowUnixNano:       now.UTC().UnixNano(),
-		},
-		DefaultHandlers{},
-	)
+	in := AdvanceWatermarkInput{Prior: prior, Tip: tip, TipTree: tipTree, ChangedSincePrior: changedSincePrior, Verdict: verdict, NowUnixNano: now.UTC().UnixNano()}
+	ctx := context.Background()
+	var tr TransitionResult
+	var err error
+	switch WatermarkStateForStatus(prior.Status) {
+	case StateWmGreen:
+		tr, err = Step(ctx, StateWmGreen, EventAdvanceWatermark, in, DefaultHandlers{})
+	case StateWmRed:
+		tr, err = Step(ctx, StateWmRed, EventAdvanceWatermark, in, DefaultHandlers{})
+	default:
+		tr, err = Step(ctx, StateWmUnknown, EventAdvanceWatermark, in, DefaultHandlers{})
+	}
 	if err != nil {
 		return prior
 	}

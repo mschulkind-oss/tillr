@@ -477,6 +477,13 @@ func TestPilotStrictEnrollment(t *testing.T) {
 		const legacy = `{"discover":true,"legacy_routers":["` + path + `"]}`
 		generateGo(t, root, path, string(source))
 		writeTestFile(t, root, ".statemap.json", strict)
+		assertResult(t, fast(root), "", "")
+		const bound = "    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode"
+		withoutScope := strings.Replace(string(source), bound, strings.TrimSuffix(bound, " scope=episode"), 1)
+		if withoutScope == string(source) {
+			t.Fatal("run-recovery episode bound moved")
+		}
+		generateGo(t, root, path, withoutScope)
 		assertResult(t, fast(root), path, "SM017: admission failed self-loop")
 		writeTestFile(t, root, ".statemap.json", legacy)
 		assertResult(t, fast(root), "", "")
@@ -489,6 +496,40 @@ func TestPilotStrictEnrollment(t *testing.T) {
 		generateGo(t, root, path, withoutExit)
 		assertResult(t, fast(root), path, "SM013")
 	})
+
+	for _, tc := range []struct{ name, path, edge, mutant, finding string }{
+		{
+			name:    "hold recovery loses its episode bound",
+			path:    "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm",
+			edge:    "bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode",
+			mutant:  "bounded AdmissionFailures max=2 escalate=admission_exhausted",
+			finding: "SM017: admission failed self-loop",
+		},
+		{
+			name:    "heavy fault escalation becomes observation only",
+			path:    "tools/tillr/heavy/heavy-proof.sm",
+			edge:    "effect PublishHeavyFault\n    actor  drain",
+			mutant:  "effect PublishHeavyFault\n    actor  view",
+			finding: `SM012: fault state "faulted"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, err := os.ReadFile(filepath.Join("../../..", tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			writeTestFile(t, root, ".statemap.json", `{"discover":true,"specs":[{"spec":"`+tc.path+`","strict":true,"live_consumers":{"commands":["tools/tillr-drain"]}}]}`)
+			generateGo(t, root, tc.path, string(source))
+			assertResult(t, fast(root), "", "")
+			mutant := strings.Replace(string(source), tc.edge, tc.mutant, 1)
+			if mutant == string(source) {
+				t.Fatal("automatic recovery edge moved")
+			}
+			generateGo(t, root, tc.path, mutant)
+			assertResult(t, fast(root), tc.path, tc.finding)
+		})
+	}
 
 	t.Run("strict router loses recovery or production ingress", func(t *testing.T) {
 		const path = "recovery.sm"

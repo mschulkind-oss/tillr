@@ -16,10 +16,11 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
-	"github.com/mschulkind-oss/tillr-drain/heavy"
+	drainheavy "github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -263,7 +264,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			return out, e
 		}
 		if tip != base {
-			if skip, serr := heavy.IsTrunkProofDisableCommit(ctx, r.Root, tip); serr == nil && skip {
+			if skip, serr := drainheavy.IsTrunkProofDisableCommit(ctx, r.Root, tip); serr == nil && skip {
 				out.PendingTip = ""
 				return out, nil
 			}
@@ -602,7 +603,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if completedTips >= 2 {
 			return out, Externalf("heavy proof circuit breaker: trunk moved after two consecutive proved tips (last %s, newest %s)", ShortSHA(tip), ShortSHA(newest))
 		}
-		if skip, serr := heavy.IsTrunkProofDisableCommit(ctx, r.Root, newest); serr == nil && skip {
+		if skip, serr := drainheavy.IsTrunkProofDisableCommit(ctx, r.Root, newest); serr == nil && skip {
 			return out, nil
 		}
 		// Landings while the lock is held owe one run, on the newest tip, not a run per landing.

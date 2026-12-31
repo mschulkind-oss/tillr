@@ -29,10 +29,11 @@ const (
 	StateBreakerRetryExhausted State = "breaker_retry_exhausted"
 	StateFreshAttempt          State = "fresh_attempt"
 	StateGenerationCleared     State = "generation_cleared"
+	StateAdmissionExhausted    State = "admission_exhausted"
 )
 
 // MatchState requires one callback per declared state, in declaration order.
-func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onMechanicTriaging func() R, onEvidenceRerunning func() R, onCloseObsolete func() R, onRetryWithBrief func() R, onAmendOrSplit func() R, onFileDefectAndWait func() R, onEscalateWhale func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onInvestigating func() R, onBreakerRepairAwaiting func() R, onBreakerRetryExhausted func() R, onFreshAttempt func() R, onGenerationCleared func() R) (R, error) {
+func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onMechanicTriaging func() R, onEvidenceRerunning func() R, onCloseObsolete func() R, onRetryWithBrief func() R, onAmendOrSplit func() R, onFileDefectAndWait func() R, onEscalateWhale func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onInvestigating func() R, onBreakerRepairAwaiting func() R, onBreakerRetryExhausted func() R, onFreshAttempt func() R, onGenerationCleared func() R, onAdmissionExhausted func() R) (R, error) {
 	var zero R
 	switch value {
 	case StateRunEnded:
@@ -120,6 +121,11 @@ func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
 		}
 		return onGenerationCleared(), nil
+	case StateAdmissionExhausted:
+		if onAdmissionExhausted == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onAdmissionExhausted(), nil
 	default:
 		return zero, fmt.Errorf("MatchState: unknown state %q", value)
 	}
@@ -128,7 +134,7 @@ func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateRunEnded, StateRetryBreakerHeld, StateMechanicTriaging, StateEvidenceRerunning, StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld, StateInvestigating, StateBreakerRepairAwaiting, StateBreakerRetryExhausted, StateFreshAttempt, StateGenerationCleared:
+	case StateRunEnded, StateRetryBreakerHeld, StateMechanicTriaging, StateEvidenceRerunning, StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld, StateInvestigating, StateBreakerRepairAwaiting, StateBreakerRetryExhausted, StateFreshAttempt, StateGenerationCleared, StateAdmissionExhausted:
 		return true
 	default:
 		return false
@@ -138,7 +144,7 @@ func (s State) Valid() bool {
 // IsTerminal reports whether s is a declared terminal state.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateBreakerRetryExhausted, StateFreshAttempt, StateGenerationCleared:
+	case StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateBreakerRetryExhausted, StateFreshAttempt, StateGenerationCleared, StateAdmissionExhausted:
 		return true
 	default:
 		return false
@@ -361,7 +367,8 @@ type SettleEvidenceOutput struct {
 }
 
 type AdmitInvestigationInput struct {
-	Committed bool
+	Committed         bool
+	AdmissionFailures int
 }
 
 type AdmitInvestigationOutput struct {
@@ -1051,6 +1058,9 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
+				if int64(in.AdmissionFailures) >= 2 {
+					return TransitionResult{From: state, Event: event, To: StateAdmissionExhausted, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain", Escalated: true}, nil
+				}
 				return TransitionResult{From: state, Event: event, To: StateRunLinkMissingHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
 			}
 		case EventSelfHeal:
@@ -1089,6 +1099,9 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
+				if int64(in.AdmissionFailures) >= 2 {
+					return TransitionResult{From: state, Event: event, To: StateAdmissionExhausted, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain", Escalated: true}, nil
+				}
 				return TransitionResult{From: state, Event: event, To: StateRunUnjudgedHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
 			}
 		case EventSelfHeal:
@@ -1127,6 +1140,9 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
+				if int64(in.AdmissionFailures) >= 2 {
+					return TransitionResult{From: state, Event: event, To: StateAdmissionExhausted, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain", Escalated: true}, nil
+				}
 				return TransitionResult{From: state, Event: event, To: StateRepeatingCallHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
 			}
 		}

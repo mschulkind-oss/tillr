@@ -6,11 +6,8 @@
     "tools/tillr-drain/internal/candland/candidate-landing.sm",
     "tools/tillr-drain/internal/checkloop/check-round.sm",
     "tools/tillr-drain/internal/domainpolicy/escalation-routing.sm",
-    "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm",
     "tools/tillr-drain/internal/lanelease/lane-lease.sm",
-    "tools/tillr-drain/internal/runrecovery/run-recovery.sm",
     "tools/tillr-roll/roll/roll-lifecycle.sm",
-    "tools/tillr/heavy/heavy-proof.sm",
     "tools/tillr/watch/watch-episode.sm"
   ],
   "specs": [
@@ -20,6 +17,7 @@
     },
     {
       "spec": "tools/tillr-drain/internal/runrecovery/run-recovery.sm",
+      "strict": true,
       "live_consumers": {
         "commands": ["tools/tillr-drain"],
         "durable": [
@@ -87,9 +85,153 @@
             "from": "run_unjudged_held", "event": "self_heal", "to": "generation_cleared", "guard": "SelfHealCommitted",
             "caller": "github.com/mschulkind-oss/tillr-drain/drain.authorizeInterruptedRunRecovery",
             "handoff": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry"
+          },
+          {
+            "from": "run_link_missing_held", "event": "admit_investigation", "to": "admission_exhausted", "guard": "InvestigationNotCommitted bounded AdmissionFailures",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
+          },
+          {
+            "from": "run_unjudged_held", "event": "admit_investigation", "to": "admission_exhausted", "guard": "InvestigationNotCommitted bounded AdmissionFailures",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
+          },
+          {
+            "from": "repeating_call_held", "event": "admit_investigation", "to": "admission_exhausted", "guard": "InvestigationNotCommitted bounded AdmissionFailures",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
           }
         ]
       }
+    },
+    {
+      "spec": "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm",
+      "strict": true,
+      "live_consumers": {
+        "commands": ["tools/tillr-drain"],
+        "durable": [
+          {
+            "from": "triage_fault_held", "event": "admit_investigation", "to": "investigating", "guard": "InvestigationCommitted",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).admitItemFaultTx"
+          },
+          {
+            "from": "triage_fault_held", "event": "admit_investigation", "to": "admission_exhausted", "guard": "InvestigationNotCommitted bounded AdmissionFailures",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
+          },
+          {
+            "from": "stale_base_fault_held", "event": "admit_investigation", "to": "investigating", "guard": "InvestigationCommitted",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).admitItemFaultTx"
+          },
+          {
+            "from": "stale_base_fault_held", "event": "admit_investigation", "to": "admission_exhausted", "guard": "InvestigationNotCommitted bounded AdmissionFailures",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
+          },
+          {
+            "from": "non_retryable_fault_held", "event": "admit_investigation", "to": "investigating", "guard": "InvestigationCommitted",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).admitItemFaultTx"
+          },
+          {
+            "from": "non_retryable_fault_held", "event": "admit_investigation", "to": "admission_exhausted", "guard": "InvestigationNotCommitted bounded AdmissionFailures",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
+          },
+          {
+            "from": "transient_fault_held", "event": "admit_investigation", "to": "investigating", "guard": "InvestigationCommitted",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).admitItemFaultTx"
+          },
+          {
+            "from": "transient_fault_held", "event": "admit_investigation", "to": "admission_exhausted", "guard": "InvestigationNotCommitted bounded AdmissionFailures",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
+          },
+          {
+            "from": "candidate_fault_held", "event": "admit_investigation", "to": "investigating", "guard": "InvestigationCommitted",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).admitItemFaultTx"
+          },
+          {
+            "from": "candidate_fault_held", "event": "admit_investigation", "to": "admission_exhausted", "guard": "InvestigationNotCommitted bounded AdmissionFailures",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
+          },
+          {
+            "from": "unheld", "event": "authorize_retry", "to": "retry_authorized", "guard": "CanAuthorizeUnheldRetry",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "transient_fault_held", "event": "authorize_retry", "to": "retry_authorized", "guard": "TransientFaultMatchesRetryRun",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "triage_fault_held", "event": "authorize_retry", "to": "retry_authorized", "guard": "TriageFaultClearableByRetry",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "stale_base_fault_held", "event": "authorize_retry", "to": "retry_authorized", "guard": "StaleBaseFaultClearableByRetry",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "investigating", "event": "authorize_retry", "to": "retry_authorized", "guard": "TransientFaultMatchesRetryRun",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "investigating", "event": "authorize_retry", "to": "retry_authorized", "guard": "TriageFaultClearableByRetry",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "investigating", "event": "authorize_retry", "to": "retry_authorized", "guard": "StaleBaseFaultClearableByRetry",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "transient_fault_held", "event": "clear_fault", "to": "cleared", "guard": "CanClearFaultDirectly",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.ClearItemFaultHoldBy",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.clearItemFaultBy"
+          },
+          {
+            "from": "candidate_fault_held", "event": "clear_fault", "to": "cleared", "guard": "CanClearFaultDirectly",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.ClearItemFaultHoldBy",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.clearItemFaultBy"
+          },
+          {
+            "from": "triage_fault_held", "event": "clear_fault", "to": "cleared", "guard": "CanClearFaultDirectly",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.ClearItemFaultHoldBy",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.clearItemFaultBy"
+          },
+          {
+            "from": "stale_base_fault_held", "event": "clear_fault", "to": "cleared", "guard": "CanClearFaultDirectly",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.ClearItemFaultHoldBy",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.clearItemFaultBy"
+          },
+          {
+            "from": "non_retryable_fault_held", "event": "clear_fault", "to": "cleared", "guard": "CanClearFaultDirectly",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.ClearItemFaultHoldBy",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.clearItemFaultBy"
+          },
+          {
+            "from": "investigating", "event": "clear_fault", "to": "cleared", "guard": "CanClearFaultDirectly",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.ClearItemFaultHoldBy",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.clearItemFaultBy"
+          }
+        ]
+      }
+    },
+    {
+      "spec": "tools/tillr/heavy/heavy-proof.sm",
+      "strict": true,
+      "live_consumers": { "commands": ["tools/tillr-drain"] }
     }
   ]
 }

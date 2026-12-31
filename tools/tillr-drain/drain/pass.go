@@ -2977,7 +2977,10 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 							dispatchIn.WorkRunID = work.Decision.RunRequest.RunID
 						}
 					}
-					res, stepErr := holdlifecycle.Step(ctx, holdlifecycle.ClassifyFaultState(f.Reason), holdlifecycle.EventDispatchRetry, dispatchIn, holdlifecycle.DefaultHandlers{})
+					if !holdlifecycle.IsTransientRetryFault(f.Reason) {
+						return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
+					}
+					res, stepErr := holdlifecycle.Step(ctx, holdlifecycle.StateTransientFaultHeld, holdlifecycle.EventDispatchRetry, dispatchIn, holdlifecycle.DefaultHandlers{})
 					if stepErr != nil {
 						return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
 					}
@@ -2988,6 +2991,11 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					} else {
 						return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
 					}
+				}
+			} else if d.Action == ActionRetry {
+				if _, err := holdlifecycle.Step(ctx, holdlifecycle.StateRetryAuthorized, holdlifecycle.EventDispatchRetry,
+					holdlifecycle.DispatchRetryInput{ItemID: d.ItemID, Action: d.Action, RetryID: d.RetryID, SupersedesRunID: d.SupersedesRunID}, holdlifecycle.DefaultHandlers{}); err != nil {
+					return err
 				}
 			}
 			if err := clearItemFaultHolds(tx, d.ItemID, at); err != nil {

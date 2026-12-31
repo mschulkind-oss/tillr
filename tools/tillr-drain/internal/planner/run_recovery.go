@@ -61,6 +61,7 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 		unexpected, // breaker_retry_exhausted
 		func() string { return runhistory.RepeatActionFreshAttempt }, // fresh_attempt
 		func() string { return drainmodel.ActionRetry },              // generation_cleared
+		unexpected, // admission_exhausted
 	)
 	if err != nil {
 		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s: %w", event, err)

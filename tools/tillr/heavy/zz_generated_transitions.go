@@ -12,25 +12,29 @@ import (
 type State string
 
 const (
-	StateUnjudged          State = "unjudged"
-	StateRunning           State = "running"
-	StateGreen             State = "green"
-	StateRed               State = "red"
-	StateUnknown           State = "unknown"
-	StateSuperseded        State = "superseded"
-	StateFaulted           State = "faulted"
-	StateWmUnknown         State = "wm_unknown"
-	StateWmGreen           State = "wm_green"
-	StateWmRed             State = "wm_red"
-	StateGreenRefAbsent    State = "green_ref_absent"
-	StateGreenRefBehind    State = "green_ref_behind"
-	StateGreenRefAtTip     State = "green_ref_at_tip"
-	StateGreenRefRewritten State = "green_ref_rewritten"
-	StateRetired           State = "retired"
+	StateUnjudged               State = "unjudged"
+	StateRunning                State = "running"
+	StateGreen                  State = "green"
+	StateRed                    State = "red"
+	StateUnknown                State = "unknown"
+	StateSuperseded             State = "superseded"
+	StateFaulted                State = "faulted"
+	StateWmUnknown              State = "wm_unknown"
+	StateWmGreen                State = "wm_green"
+	StateWmRed                  State = "wm_red"
+	StateGreenRefAbsent         State = "green_ref_absent"
+	StateGreenRefBehind         State = "green_ref_behind"
+	StateGreenRefAtTip          State = "green_ref_at_tip"
+	StateGreenRefRewritten      State = "green_ref_rewritten"
+	StateFaultEscalated         State = "fault_escalated"
+	StateStatusProjected        State = "status_projected"
+	StateWatermarkEvaluated     State = "watermark_evaluated"
+	StateGreenRefEvaluated      State = "green_ref_evaluated"
+	StateGreenRefAdvanceDecided State = "green_ref_advance_decided"
 )
 
 // MatchState requires one callback per declared state, in declaration order.
-func MatchState[R any](value State, onUnjudged func() R, onRunning func() R, onGreen func() R, onRed func() R, onUnknown func() R, onSuperseded func() R, onFaulted func() R, onWmUnknown func() R, onWmGreen func() R, onWmRed func() R, onGreenRefAbsent func() R, onGreenRefBehind func() R, onGreenRefAtTip func() R, onGreenRefRewritten func() R, onRetired func() R) (R, error) {
+func MatchState[R any](value State, onUnjudged func() R, onRunning func() R, onGreen func() R, onRed func() R, onUnknown func() R, onSuperseded func() R, onFaulted func() R, onWmUnknown func() R, onWmGreen func() R, onWmRed func() R, onGreenRefAbsent func() R, onGreenRefBehind func() R, onGreenRefAtTip func() R, onGreenRefRewritten func() R, onFaultEscalated func() R, onStatusProjected func() R, onWatermarkEvaluated func() R, onGreenRefEvaluated func() R, onGreenRefAdvanceDecided func() R) (R, error) {
 	var zero R
 	switch value {
 	case StateUnjudged:
@@ -103,11 +107,31 @@ func MatchState[R any](value State, onUnjudged func() R, onRunning func() R, onG
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
 		}
 		return onGreenRefRewritten(), nil
-	case StateRetired:
-		if onRetired == nil {
+	case StateFaultEscalated:
+		if onFaultEscalated == nil {
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
 		}
-		return onRetired(), nil
+		return onFaultEscalated(), nil
+	case StateStatusProjected:
+		if onStatusProjected == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onStatusProjected(), nil
+	case StateWatermarkEvaluated:
+		if onWatermarkEvaluated == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onWatermarkEvaluated(), nil
+	case StateGreenRefEvaluated:
+		if onGreenRefEvaluated == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onGreenRefEvaluated(), nil
+	case StateGreenRefAdvanceDecided:
+		if onGreenRefAdvanceDecided == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onGreenRefAdvanceDecided(), nil
 	default:
 		return zero, fmt.Errorf("MatchState: unknown state %q", value)
 	}
@@ -116,7 +140,7 @@ func MatchState[R any](value State, onUnjudged func() R, onRunning func() R, onG
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateUnjudged, StateRunning, StateGreen, StateRed, StateUnknown, StateSuperseded, StateFaulted, StateWmUnknown, StateWmGreen, StateWmRed, StateGreenRefAbsent, StateGreenRefBehind, StateGreenRefAtTip, StateGreenRefRewritten, StateRetired:
+	case StateUnjudged, StateRunning, StateGreen, StateRed, StateUnknown, StateSuperseded, StateFaulted, StateWmUnknown, StateWmGreen, StateWmRed, StateGreenRefAbsent, StateGreenRefBehind, StateGreenRefAtTip, StateGreenRefRewritten, StateFaultEscalated, StateStatusProjected, StateWatermarkEvaluated, StateGreenRefEvaluated, StateGreenRefAdvanceDecided:
 		return true
 	default:
 		return false
@@ -126,7 +150,7 @@ func (s State) Valid() bool {
 // IsTerminal reports whether s is a declared terminal state.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateRetired:
+	case StateGreen, StateRed, StateUnknown, StateSuperseded, StateFaultEscalated, StateStatusProjected, StateWatermarkEvaluated, StateGreenRefEvaluated, StateGreenRefAdvanceDecided:
 		return true
 	default:
 		return false
@@ -158,11 +182,11 @@ const (
 	EventAdvanceWatermark Event = "advance_watermark"
 	EventEvaluateGreenRef Event = "evaluate_green_ref"
 	EventAdvanceGreenRef  Event = "advance_green_ref"
-	EventRetireLifecycle  Event = "retire_lifecycle"
+	EventEscalateFault    Event = "escalate_fault"
 )
 
 // MatchEvent requires one callback per declared event, in declaration order.
-func MatchEvent[R any](value Event, onBeginProof func() R, onFinishProof func() R, onProjectStatus func() R, onAdvanceWatermark func() R, onEvaluateGreenRef func() R, onAdvanceGreenRef func() R, onRetireLifecycle func() R) (R, error) {
+func MatchEvent[R any](value Event, onBeginProof func() R, onFinishProof func() R, onProjectStatus func() R, onAdvanceWatermark func() R, onEvaluateGreenRef func() R, onAdvanceGreenRef func() R, onEscalateFault func() R) (R, error) {
 	var zero R
 	switch value {
 	case EventBeginProof:
@@ -195,11 +219,11 @@ func MatchEvent[R any](value Event, onBeginProof func() R, onFinishProof func() 
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
 		}
 		return onAdvanceGreenRef(), nil
-	case EventRetireLifecycle:
-		if onRetireLifecycle == nil {
+	case EventEscalateFault:
+		if onEscalateFault == nil {
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
 		}
-		return onRetireLifecycle(), nil
+		return onEscalateFault(), nil
 	default:
 		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
 	}
@@ -208,7 +232,7 @@ func MatchEvent[R any](value Event, onBeginProof func() R, onFinishProof func() 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventBeginProof, EventFinishProof, EventProjectStatus, EventAdvanceWatermark, EventEvaluateGreenRef, EventAdvanceGreenRef, EventRetireLifecycle:
+	case EventBeginProof, EventFinishProof, EventProjectStatus, EventAdvanceWatermark, EventEvaluateGreenRef, EventAdvanceGreenRef, EventEscalateFault:
 		return true
 	default:
 		return false
@@ -297,12 +321,12 @@ type AdvanceGreenRefOutput struct {
 	CASOld        string
 }
 
-type RetireLifecycleInput struct {
-	Reason string
+type EscalateFaultInput struct {
+	TipSHA string
+	Detail string
 }
 
-type RetireLifecycleOutput struct {
-	Retired bool
+type EscalateFaultOutput struct {
 }
 
 // ErrUndeclaredTransition is returned when no declared transition or guard matches (state, event).
@@ -373,6 +397,7 @@ type Handlers interface {
 	CompleteProofSuperseded(ctx context.Context, in FinishProofInput) (FinishProofOutput, error)
 	CompleteProofFaulted(ctx context.Context, in FinishProofInput) (FinishProofOutput, error)
 	CompleteProofUnknown(ctx context.Context, in FinishProofInput) (FinishProofOutput, error)
+	PublishHeavyFault(ctx context.Context, in EscalateFaultInput) (EscalateFaultOutput, error)
 	ProjectRunningStatus(ctx context.Context, in ProjectStatusInput) (ProjectStatusOutput, error)
 	ProjectRunStatus(ctx context.Context, in ProjectStatusInput) (ProjectStatusOutput, error)
 	ProjectUnjudgedStatus(ctx context.Context, in ProjectStatusInput) (ProjectStatusOutput, error)
@@ -388,7 +413,6 @@ type Handlers interface {
 	MarkGreenRewritten(ctx context.Context, in EvaluateGreenRefInput) (EvaluateGreenRefOutput, error)
 	AdvanceGreenRef(ctx context.Context, in AdvanceGreenRefInput) (AdvanceGreenRefOutput, error)
 	SkipGreenRefAdvance(ctx context.Context, in AdvanceGreenRefInput) (AdvanceGreenRefOutput, error)
-	RetireLifecycle(ctx context.Context, in RetireLifecycleInput) (RetireLifecycleOutput, error)
 }
 
 func asBeginProofInput(input any) (BeginProofInput, error) {
@@ -493,20 +517,20 @@ func asAdvanceGreenRefInput(input any) (AdvanceGreenRefInput, error) {
 	}
 }
 
-func asRetireLifecycleInput(input any) (RetireLifecycleInput, error) {
+func asEscalateFaultInput(input any) (EscalateFaultInput, error) {
 	if input == nil {
-		return RetireLifecycleInput{}, nil
+		return EscalateFaultInput{}, nil
 	}
 	switch v := input.(type) {
-	case RetireLifecycleInput:
+	case EscalateFaultInput:
 		return v, nil
-	case *RetireLifecycleInput:
+	case *EscalateFaultInput:
 		if v == nil {
-			return RetireLifecycleInput{}, nil
+			return EscalateFaultInput{}, nil
 		}
 		return *v, nil
 	default:
-		return RetireLifecycleInput{}, fmt.Errorf("event %q expects RetireLifecycleInput, got %T", EventRetireLifecycle, input)
+		return EscalateFaultInput{}, fmt.Errorf("event %q expects EscalateFaultInput, got %T", EventEscalateFault, input)
 	}
 }
 
@@ -571,7 +595,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateRunning, Guard: "IsStatusActiveRunning", Effect: "ProjectRunningStatus", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateStatusProjected, Guard: "IsStatusActiveRunning", Effect: "ProjectRunningStatus", Actor: "view", Output: out}, nil
 			}
 			if ok, err := h.IsStatusRunGreen(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -580,7 +604,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreen, Guard: "IsStatusRunGreen", Effect: "ProjectRunStatus", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateStatusProjected, Guard: "IsStatusRunGreen", Effect: "ProjectRunStatus", Actor: "view", Output: out}, nil
 			}
 			if ok, err := h.IsStatusRunRed(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -589,7 +613,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateRed, Guard: "IsStatusRunRed", Effect: "ProjectRunStatus", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateStatusProjected, Guard: "IsStatusRunRed", Effect: "ProjectRunStatus", Actor: "view", Output: out}, nil
 			}
 			if ok, err := h.IsStatusRunUnknown(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -598,7 +622,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateUnknown, Guard: "IsStatusRunUnknown", Effect: "ProjectRunStatus", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateStatusProjected, Guard: "IsStatusRunUnknown", Effect: "ProjectRunStatus", Actor: "view", Output: out}, nil
 			}
 			if ok, err := h.IsStatusUnjudged(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -607,18 +631,8 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateUnjudged, Guard: "IsStatusUnjudged", Effect: "ProjectUnjudgedStatus", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateStatusProjected, Guard: "IsStatusUnjudged", Effect: "ProjectUnjudgedStatus", Actor: "view", Output: out}, nil
 			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
 		}
 	case StateRunning:
 		switch event {
@@ -673,70 +687,18 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{From: state, Event: event, To: StateUnknown, Guard: "IsProofRunUnknown", Effect: "CompleteProofUnknown", Actor: "drain", Output: out}, nil
 			}
 		}
-	case StateGreen:
-		switch event {
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
-		}
-	case StateRed:
-		switch event {
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
-		}
-	case StateUnknown:
-		switch event {
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
-		}
-	case StateSuperseded:
-		switch event {
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
-		}
 	case StateFaulted:
 		switch event {
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
+		case EventEscalateFault:
+			in, err := asEscalateFaultInput(input)
 			if err != nil {
 				return TransitionResult{}, err
 			}
-			out, err := h.RetireLifecycle(ctx, in)
+			out, err := h.PublishHeavyFault(ctx, in)
 			if err != nil {
 				return TransitionResult{}, err
 			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
+			return TransitionResult{From: state, Event: event, To: StateFaultEscalated, Guard: "", Effect: "PublishHeavyFault", Actor: "drain", Output: out}, nil
 		}
 	case StateWmUnknown:
 		switch event {
@@ -752,7 +714,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmGreen, Guard: "IsWatermarkPass", Effect: "ApplyWatermarkPass", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkPass", Effect: "ApplyWatermarkPass", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.IsWatermarkFail(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -761,7 +723,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmRed, Guard: "IsWatermarkFail", Effect: "ApplyWatermarkFail", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkFail", Effect: "ApplyWatermarkFail", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.IsWatermarkUnknownOrCarryNoop(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -770,18 +732,8 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmUnknown, Guard: "IsWatermarkUnknownOrCarryNoop", Effect: "KeepOrMarkWatermarkUnknown", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkUnknownOrCarryNoop", Effect: "KeepOrMarkWatermarkUnknown", Actor: "drain", Output: out}, nil
 			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
 		}
 	case StateWmGreen:
 		switch event {
@@ -797,7 +749,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmGreen, Guard: "IsWatermarkPass", Effect: "ApplyWatermarkPass", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkPass", Effect: "ApplyWatermarkPass", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.CanCarryForwardWatermark(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -806,7 +758,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmGreen, Guard: "CanCarryForwardWatermark", Effect: "CarryForwardWatermark", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "CanCarryForwardWatermark", Effect: "CarryForwardWatermark", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.IsWatermarkCarrySkipped(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -815,7 +767,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmGreen, Guard: "IsWatermarkCarrySkipped", Effect: "KeepPriorWatermark", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkCarrySkipped", Effect: "KeepPriorWatermark", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.IsWatermarkFail(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -824,7 +776,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmRed, Guard: "IsWatermarkFail", Effect: "ApplyWatermarkFail", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkFail", Effect: "ApplyWatermarkFail", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.IsWatermarkUnknown(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -833,18 +785,8 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmUnknown, Guard: "IsWatermarkUnknown", Effect: "ApplyWatermarkUnknown", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkUnknown", Effect: "ApplyWatermarkUnknown", Actor: "drain", Output: out}, nil
 			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
 		}
 	case StateWmRed:
 		switch event {
@@ -860,7 +802,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmGreen, Guard: "IsWatermarkPass", Effect: "ApplyWatermarkPass", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkPass", Effect: "ApplyWatermarkPass", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.IsWatermarkFail(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -869,7 +811,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmRed, Guard: "IsWatermarkFail", Effect: "ApplyWatermarkFail", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkFail", Effect: "ApplyWatermarkFail", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.IsWatermarkCarrySkipped(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -878,7 +820,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmRed, Guard: "IsWatermarkCarrySkipped", Effect: "KeepPriorWatermark", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkCarrySkipped", Effect: "KeepPriorWatermark", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.IsWatermarkUnknown(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -887,18 +829,8 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateWmUnknown, Guard: "IsWatermarkUnknown", Effect: "ApplyWatermarkUnknown", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateWatermarkEvaluated, Guard: "IsWatermarkUnknown", Effect: "ApplyWatermarkUnknown", Actor: "drain", Output: out}, nil
 			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
 		}
 	case StateGreenRefAbsent:
 		switch event {
@@ -914,7 +846,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAbsent, Guard: "IsGreenCommitEmpty", Effect: "MarkGreenAbsent", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefEvaluated, Guard: "IsGreenCommitEmpty", Effect: "MarkGreenAbsent", Actor: "view", Output: out}, nil
 			}
 			if ok, err := h.IsGreenAtTip(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -923,7 +855,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAtTip, Guard: "IsGreenAtTip", Effect: "MarkGreenAtTip", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefEvaluated, Guard: "IsGreenAtTip", Effect: "MarkGreenAtTip", Actor: "view", Output: out}, nil
 			}
 			if ok, err := h.IsGreenBehindTip(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -932,7 +864,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefBehind, Guard: "IsGreenBehindTip", Effect: "MarkGreenBehind", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefEvaluated, Guard: "IsGreenBehindTip", Effect: "MarkGreenBehind", Actor: "view", Output: out}, nil
 			}
 			if ok, err := h.IsGreenRewritten(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -941,7 +873,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefRewritten, Guard: "IsGreenRewritten", Effect: "MarkGreenRewritten", Actor: "view", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefEvaluated, Guard: "IsGreenRewritten", Effect: "MarkGreenRewritten", Actor: "view", Output: out}, nil
 			}
 		case EventAdvanceGreenRef:
 			in, err := asAdvanceGreenRefInput(input)
@@ -955,7 +887,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAtTip, Guard: "CanAdvanceGreenToTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefAdvanceDecided, Guard: "CanAdvanceGreenToTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.CanAdvanceGreenBehindTip(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -964,7 +896,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefBehind, Guard: "CanAdvanceGreenBehindTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefAdvanceDecided, Guard: "CanAdvanceGreenBehindTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.CannotAdvanceGreenRef(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -973,53 +905,11 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAbsent, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefAdvanceDecided, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
 			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
 		}
 	case StateGreenRefBehind:
 		switch event {
-		case EventEvaluateGreenRef:
-			in, err := asEvaluateGreenRefInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.IsGreenAtTip(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenAtTip(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAtTip, Guard: "IsGreenAtTip", Effect: "MarkGreenAtTip", Actor: "view", Output: out}, nil
-			}
-			if ok, err := h.IsGreenBehindTip(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenBehind(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefBehind, Guard: "IsGreenBehindTip", Effect: "MarkGreenBehind", Actor: "view", Output: out}, nil
-			}
-			if ok, err := h.IsGreenRewritten(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenRewritten(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefRewritten, Guard: "IsGreenRewritten", Effect: "MarkGreenRewritten", Actor: "view", Output: out}, nil
-			}
 		case EventAdvanceGreenRef:
 			in, err := asAdvanceGreenRefInput(input)
 			if err != nil {
@@ -1032,7 +922,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAtTip, Guard: "CanAdvanceGreenToTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefAdvanceDecided, Guard: "CanAdvanceGreenToTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.CanAdvanceGreenBehindTip(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -1041,7 +931,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefBehind, Guard: "CanAdvanceGreenBehindTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefAdvanceDecided, Guard: "CanAdvanceGreenBehindTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.CannotAdvanceGreenRef(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -1050,53 +940,11 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefBehind, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefAdvanceDecided, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
 			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
 		}
 	case StateGreenRefAtTip:
 		switch event {
-		case EventEvaluateGreenRef:
-			in, err := asEvaluateGreenRefInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.IsGreenAtTip(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenAtTip(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAtTip, Guard: "IsGreenAtTip", Effect: "MarkGreenAtTip", Actor: "view", Output: out}, nil
-			}
-			if ok, err := h.IsGreenBehindTip(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenBehind(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefBehind, Guard: "IsGreenBehindTip", Effect: "MarkGreenBehind", Actor: "view", Output: out}, nil
-			}
-			if ok, err := h.IsGreenRewritten(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenRewritten(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefRewritten, Guard: "IsGreenRewritten", Effect: "MarkGreenRewritten", Actor: "view", Output: out}, nil
-			}
 		case EventAdvanceGreenRef:
 			in, err := asAdvanceGreenRefInput(input)
 			if err != nil {
@@ -1109,75 +957,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAtTip, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefAdvanceDecided, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
 			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
 		}
 	case StateGreenRefRewritten:
 		switch event {
-		case EventEvaluateGreenRef:
-			in, err := asEvaluateGreenRefInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.IsGreenAtTip(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenAtTip(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAtTip, Guard: "IsGreenAtTip", Effect: "MarkGreenAtTip", Actor: "view", Output: out}, nil
-			}
-			if ok, err := h.IsGreenBehindTip(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenBehind(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefBehind, Guard: "IsGreenBehindTip", Effect: "MarkGreenBehind", Actor: "view", Output: out}, nil
-			}
-			if ok, err := h.IsGreenRewritten(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.MarkGreenRewritten(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefRewritten, Guard: "IsGreenRewritten", Effect: "MarkGreenRewritten", Actor: "view", Output: out}, nil
-			}
 		case EventAdvanceGreenRef:
 			in, err := asAdvanceGreenRefInput(input)
 			if err != nil {
 				return TransitionResult{}, err
-			}
-			if ok, err := h.CanAdvanceGreenToTip(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.AdvanceGreenRef(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefAtTip, Guard: "CanAdvanceGreenToTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
-			}
-			if ok, err := h.CanAdvanceGreenBehindTip(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.AdvanceGreenRef(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefBehind, Guard: "CanAdvanceGreenBehindTip", Effect: "AdvanceGreenRef", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.CannotAdvanceGreenRef(ctx, in); err != nil {
 				return TransitionResult{}, err
@@ -1186,18 +974,8 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateGreenRefRewritten, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateGreenRefAdvanceDecided, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
 			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
 		}
 	}
 	return TransitionResult{}, &UndeclaredTransitionError{State: state, Event: event}

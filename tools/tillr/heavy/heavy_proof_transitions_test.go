@@ -131,8 +131,8 @@ func TestHeavyProofStatemapTrunkProofLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("project_status running: %v", err)
 	}
-	if tr.To != StateRunning {
-		t.Fatalf("project_status running To = %s, want %s", tr.To, StateRunning)
+	if tr.To != StateStatusProjected {
+		t.Fatalf("project_status running To = %s, want %s", tr.To, StateStatusProjected)
 	}
 	if out := tr.Output.(ProjectStatusOutput); out.Result != "running" || out.Detail != "proving 0123456789ab" {
 		t.Fatalf("project_status running output = %+v", out)
@@ -169,7 +169,7 @@ func TestHeavyProofStatemapGreenRefLifecycle(t *testing.T) {
 	ctx := context.Background()
 	h := DefaultHandlers{}
 
-	// Absent -> evaluate_green_ref -> green_ref_rewritten when not ancestor.
+	// Absent -> evaluate_green_ref -> rewritten result when not ancestor.
 	tr, err := Step(ctx, StateGreenRefAbsent, EventEvaluateGreenRef, EvaluateGreenRefInput{
 		GreenCommit: "old-green",
 		TipCommit:   "tip-2",
@@ -178,14 +178,14 @@ func TestHeavyProofStatemapGreenRefLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("evaluate_green_ref rewritten: %v", err)
 	}
-	if tr.To != StateGreenRefRewritten {
-		t.Fatalf("To = %s, want %s", tr.To, StateGreenRefRewritten)
+	if tr.To != StateGreenRefEvaluated {
+		t.Fatalf("To = %s, want %s", tr.To, StateGreenRefEvaluated)
 	}
 	if out := tr.Output.(EvaluateGreenRefOutput); out.Detail == "" {
 		t.Fatalf("expected non-empty rewritten detail")
 	}
 
-	// Absent -> advance_green_ref -> green_ref_at_tip with zero CASOld.
+	// Absent -> advance_green_ref -> tip CAS target with zero CASOld.
 	tr, err = Step(ctx, StateGreenRefAbsent, EventAdvanceGreenRef, AdvanceGreenRefInput{
 		OldGreen:       "",
 		CandidateGreen: "tip1",
@@ -194,8 +194,8 @@ func TestHeavyProofStatemapGreenRefLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("advance_green_ref from absent: %v", err)
 	}
-	if tr.To != StateGreenRefAtTip {
-		t.Fatalf("To = %s, want %s", tr.To, StateGreenRefAtTip)
+	if tr.To != StateGreenRefAdvanceDecided {
+		t.Fatalf("To = %s, want %s", tr.To, StateGreenRefAdvanceDecided)
 	}
 	if out := tr.Output.(AdvanceGreenRefOutput); !out.ShouldAdvance || out.CASOld != "0000" {
 		t.Fatalf("advance_green_ref output = %+v", out)
@@ -211,16 +211,15 @@ func TestHeavyProofStatemapGreenRefLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("advance_green_ref non-ancestor: %v", err)
 	}
-	if tr.To != StateGreenRefBehind {
-		t.Fatalf("To = %s, want %s", tr.To, StateGreenRefBehind)
+	if tr.To != StateGreenRefAdvanceDecided {
+		t.Fatalf("To = %s, want %s", tr.To, StateGreenRefAdvanceDecided)
 	}
 	if out := tr.Output.(AdvanceGreenRefOutput); out.ShouldAdvance {
 		t.Fatalf("expected ShouldAdvance=false for non-ancestor")
 	}
 }
 
-func TestHeavyProofStatemapWatermarkAndTerminalImmutability(t *testing.T) {
-	ctx := context.Background()
+func TestHeavyProofStatemapWatermark(t *testing.T) {
 	now := time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC)
 
 	wm := AdvanceWatermark(CheckWatermark{CheckID: "unit"}, "c1", "t1", nil, WatermarkVerdict{
@@ -237,17 +236,14 @@ func TestHeavyProofStatemapWatermarkAndTerminalImmutability(t *testing.T) {
 	if carried.GreenCommit != "c2" || carried.CarriedFrom != "c1" {
 		t.Fatalf("carried watermark = %+v", carried)
 	}
+}
 
-	// Retire lifecycle reaches terminal state, and further transitions are rejected.
-	tr, err := Step(ctx, StateUnjudged, EventRetireLifecycle, RetireLifecycleInput{Reason: "shutdown"}, DefaultHandlers{})
-	if err != nil {
-		t.Fatalf("retire_lifecycle: %v", err)
+func TestHeavyProofStatemapFaultRequiresDurableEscalation(t *testing.T) {
+	if _, err := Step(t.Context(), StateFaulted, EventEscalateFault, EscalateFaultInput{TipSHA: "tip"}, DefaultHandlers{}); err == nil {
+		t.Fatal("fault escalation succeeded without a durable writer")
 	}
-	if !tr.To.IsTerminal() || tr.To != StateRetired {
-		t.Fatalf("retire_lifecycle To = %s", tr.To)
-	}
-	if _, err := Step(ctx, StateRetired, EventBeginProof, BeginProofInput{CadenceDue: true}, DefaultHandlers{}); err == nil {
-		t.Fatalf("expected error transitioning out of terminal retired state")
+	if !StateFaultEscalated.IsTerminal() {
+		t.Fatal("escalated attempt is not terminal")
 	}
 }
 

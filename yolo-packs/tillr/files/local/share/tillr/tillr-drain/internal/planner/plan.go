@@ -1850,7 +1850,17 @@ func (p *planner) evalItemFaultAndWorkSuperseded(it ItemRow, faults map[string]r
 				in.WorkRunID = work.Decision.RunRequest.RunID
 			}
 		}
-		res, stepErr := holdlifecycle.Step(context.Background(), holdlifecycle.ClassifyFaultState(fault.Reason), holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{})
+		state := holdlifecycle.ClassifyFaultState(fault.Reason)
+		var res holdlifecycle.TransitionResult
+		var stepErr error
+		switch state {
+		case holdlifecycle.StateTransientFaultHeld:
+			res, stepErr = holdlifecycle.Step(context.Background(), holdlifecycle.StateTransientFaultHeld, holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{})
+		case holdlifecycle.StateCandidateFaultHeld:
+			res, stepErr = holdlifecycle.Step(context.Background(), holdlifecycle.StateCandidateFaultHeld, holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{})
+		default:
+			res, stepErr = holdlifecycle.Step(context.Background(), state, holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{})
+		}
 		if stepErr != nil {
 			return fault, false, false, false, fmt.Errorf("planning %s: evaluating fault lifecycle: %w", it.ItemID, stepErr)
 		}
@@ -3233,7 +3243,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			continue
 		}
 		if decision.Action == drainmodel.ActionHold && decision.RetryID != "" && holdlifecycle.ClassifyFaultState(decision.Reason) == holdlifecycle.StateRetryRefused {
-			res, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateRetryRefused, holdlifecycle.EventEvaluatePlan, holdlifecycle.EvaluatePlanInput{
+			res, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateUnheld, holdlifecycle.EventEvaluatePlan, holdlifecycle.EvaluatePlanInput{
 				ItemID: decision.ItemID, HasRetry: true, RetryID: decision.RetryID,
 				SupersedesRunID: decision.SupersedesRunID, RetryRefusal: decision.Reason,
 			}, holdlifecycle.DefaultHandlers{})

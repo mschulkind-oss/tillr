@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
-	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/heavy"
 )
 
 // WatermarkState holds the in-flight per-check watermark ledger for a
@@ -579,18 +579,19 @@ func deriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 			isAnc = false
 		}
 	}
-	tr, stepErr := heavy.Step(
-		ctx,
-		heavy.GreenRefStateForCommit(old, tipSHA, isAnc),
-		heavy.EventAdvanceGreenRef,
-		heavy.AdvanceGreenRefInput{
-			OldGreen:        old,
-			CandidateGreen:  oldestSHA,
-			TipCommit:       tipSHA,
-			IsAncestorOfOld: isAnc,
-		},
-		heavy.DefaultHandlers{},
-	)
+	in := heavy.AdvanceGreenRefInput{OldGreen: old, CandidateGreen: oldestSHA, TipCommit: tipSHA, IsAncestorOfOld: isAnc}
+	var tr heavy.TransitionResult
+	var stepErr error
+	switch heavy.GreenRefStateForCommit(old, tipSHA, isAnc) {
+	case heavy.StateGreenRefAbsent:
+		tr, stepErr = heavy.Step(ctx, heavy.StateGreenRefAbsent, heavy.EventAdvanceGreenRef, in, heavy.DefaultHandlers{})
+	case heavy.StateGreenRefAtTip:
+		tr, stepErr = heavy.Step(ctx, heavy.StateGreenRefAtTip, heavy.EventAdvanceGreenRef, in, heavy.DefaultHandlers{})
+	case heavy.StateGreenRefRewritten:
+		tr, stepErr = heavy.Step(ctx, heavy.StateGreenRefRewritten, heavy.EventAdvanceGreenRef, in, heavy.DefaultHandlers{})
+	default:
+		tr, stepErr = heavy.Step(ctx, heavy.StateGreenRefBehind, heavy.EventAdvanceGreenRef, in, heavy.DefaultHandlers{})
+	}
 	if stepErr != nil {
 		return "", stepErr
 	}

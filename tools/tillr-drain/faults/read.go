@@ -42,7 +42,7 @@ type Hold struct {
 	ClearCommit string `json:"clear_commit,omitempty"`
 	ClearItem   string `json:"clear_item,omitempty"`
 	// AdmissionError is the last failed investigation admission for an item fault the drain
-	// could not link; the next pass retries admission and tillr drain why shows it.
+	// could not link. Tillr drain why shows it, including whether the episode exhausted.
 	AdmissionError string `json:"admission_error,omitempty"`
 	AtMS           int64  `json:"-"`
 	Seq            int64  `json:"-"`

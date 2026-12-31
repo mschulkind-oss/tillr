@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -311,21 +312,34 @@ func RecordGateStopped(ctx context.Context, storePath string, now func() time.Ti
 	})
 }
 
-// RecordHeavyFault appends once per attempt, not once per commit.
+// RecordHeavyFault escalates once per failed attempt, not once per commit.
 func RecordHeavyFault(ctx context.Context, storePath, tip string, fault error, at time.Time) error {
-	body, err := json.Marshal(map[string]string{"tip_sha": tip, "detail": fault.Error()})
+	_, err := heavy.Step(ctx, heavy.StateFaulted, heavy.EventEscalateFault,
+		heavy.EscalateFaultInput{TipSHA: tip, Detail: fault.Error()}, heavyFaultWriter{storePath: storePath, at: at})
+	return err
+}
+
+type heavyFaultWriter struct {
+	heavy.DefaultHandlers
+	storePath string
+	at        time.Time
+}
+
+func (h heavyFaultWriter) PublishHeavyFault(ctx context.Context, in heavy.EscalateFaultInput) (heavy.EscalateFaultOutput, error) {
+	body, err := json.Marshal(map[string]string{"tip_sha": in.TipSHA, "detail": in.Detail})
 	if err != nil {
-		return err
+		return heavy.EscalateFaultOutput{}, err
 	}
-	s, err := store.Open(ctx, storePath, false)
+	s, err := store.Open(ctx, h.storePath, false)
 	if err != nil {
-		return err
+		return heavy.EscalateFaultOutput{}, err
 	}
 	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{Kind: HeavyFaultKind, ObjectType: "commit", ObjectID: &tip, Payload: body, At: at})
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: HeavyFaultKind, ObjectType: "commit", ObjectID: &in.TipSHA, Payload: body, At: h.at})
 		return err
 	})
+	return heavy.EscalateFaultOutput{}, err
 }
 
 type itemRefusalPayload struct {

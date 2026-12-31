@@ -15,6 +15,7 @@ import (
 
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/docquestions"
@@ -783,6 +784,14 @@ func (l *Loop) RestageLane(ctx context.Context, req RestageRequest) (RestageResu
 	if err := l.checkRestageRefs(ctx, worktree, st, req.RunID); err != nil {
 		return res, Usagef("restage-lane refused before the retry was authorized: %v; the lane is on trunk, the hold stays, and the saved work is at %s", err, ref)
 	}
+	if req.automatic {
+		// restageEvidence verified the clean lane; the post-reset ref check proved its saved work.
+		if _, err := holdlifecycle.Step(ctx, holdlifecycle.StateStaleBaseFaultHeld, holdlifecycle.EventRestageHeldStaleBase,
+			holdlifecycle.RestageHeldStaleBaseInput{ItemID: req.ItemID, RunID: req.RunID, LaneClean: true, WorkPreserved: true}, holdlifecycle.DefaultHandlers{}); err != nil {
+			return res, err
+		}
+	}
+
 	at := l.cfg.Now().UTC()
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		faults, err := ReadItemFaults(tx.Reader())

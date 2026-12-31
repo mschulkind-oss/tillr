@@ -89,6 +89,21 @@ func recoveryItemLifetime(r *store.Reader, id string) (generation, reopen int64,
 	return
 }
 
+const investigationAdmissionFailed = "investigation-admission-failed"
+
+// The key survives a loop restart and repeated raises in the same item lifetime.
+func investigationAdmissionFailures(r *store.Reader, f ItemFault) (string, int, error) {
+	generation, reopen, err := recoveryItemLifetime(r, f.ItemID)
+	if err != nil {
+		return "", 0, err
+	}
+	id := episodeIdentity(f.ItemID, generation, fmt.Sprintf("%d/%q/%q", reopen, f.RunID, f.Reason), "investigation-admission")
+	var count int
+	err = r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_type='recovery-episode' AND object_id=?
+ AND json_extract(payload,'$.outcome')=?`, recoveryEpisodeKind, id, investigationAdmissionFailed).Scan(&count)
+	return id, count, err
+}
+
 // admitBreakerRecoveryTx records exhaustion once per refused run. A diagnosed
 // defect can run independently; neither attachment nor landing authorizes a retry.
 func (l *Loop) admitBreakerRecoveryTx(tx *store.Tx, f ItemFault) (int64, error) {

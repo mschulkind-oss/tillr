@@ -54,6 +54,9 @@ state retry_refused role=fault
 state cleared terminal
   rationale: Fault hold or retry cycle has been cleared by dispatch, regate, or explicit fault clearing; no outgoing transitions are permitted.
 
+state admission_exhausted terminal
+  rationale: Investigation admission exhausted; the item stays held and the durable alert names the failed episode.
+
 event raise_fault
   error_field FaultReason
   input  { ItemID string, FaultReason string, FaultRunID string }
@@ -88,7 +91,7 @@ event explain_status
   output { Why string, TableReason string, Mover string, WaitingOnRunID string }
 
 event admit_investigation
-  input  { ItemID string, FaultReason string, Committed bool }
+  input  { ItemID string, FaultReason string, Committed bool, AdmissionFailures int }
   output { Admitted bool }
 
 event settle_investigation
@@ -100,7 +103,7 @@ event withdraw_refused_retry
   output { Withdrawn bool }
 
 event restage_held_stale_base
-  input  { ItemID string, RunID string, LaneClean bool, SnapshotHeld bool }
+  input  { ItemID string, RunID string, LaneClean bool, WorkPreserved bool }
   output { Restage bool }
 
 subsystem fault_classification
@@ -186,7 +189,7 @@ subsystem fault_admission
     guard   InvestigationNotCommitted
     actor   drain
     admission failed
-    witness "admission_retried_next_pass"
+    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode
     code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
 
   from stale_base_fault_held on admit_investigation -> investigating
@@ -199,7 +202,7 @@ subsystem fault_admission
     guard   InvestigationNotCommitted
     actor   drain
     admission failed
-    witness "admission_retried_next_pass"
+    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode
     code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
 
   from non_retryable_fault_held on admit_investigation -> investigating
@@ -212,7 +215,7 @@ subsystem fault_admission
     guard   InvestigationNotCommitted
     actor   drain
     admission failed
-    witness "admission_retried_next_pass"
+    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode
     code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
 
   from transient_fault_held on admit_investigation -> investigating
@@ -225,7 +228,7 @@ subsystem fault_admission
     guard   InvestigationNotCommitted
     actor   drain
     admission failed
-    witness "admission_retried_next_pass"
+    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode
     code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
 
   from candidate_fault_held on admit_investigation -> investigating
@@ -238,7 +241,7 @@ subsystem fault_admission
     guard   InvestigationNotCommitted
     actor   drain
     admission failed
-    witness "admission_retried_next_pass"
+    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode
     code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
 
 subsystem investigation_settlement
@@ -405,16 +408,11 @@ subsystem planner_hold_and_retry_evaluation
     code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
   from unheld on evaluate_plan -> retry_refused
-    guard  PlanRetryRefused
-    effect HoldRefusedRetryInPlan
-    actor  drain
-    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+    guard   PlanRetryRefused
+    effect  HoldRefusedRetryInPlan
+    actor   view
+    code    "(*planner).planItems in tools/tillr-drain/internal/planner/plan.go"
 
-  from unheld on evaluate_plan -> retry_authorized
-    guard  PlanRetryAuthorized
-    effect AllowRetryInPlan
-    actor  drain
-    code   "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
   from retry_refused on evaluate_plan -> retry_refused
     guard   PlanRetryRefused
@@ -450,31 +448,37 @@ subsystem dispatch_and_clear
     code   "(*Loop).applyPlanRecorded in tools/tillr-drain/drain/pass.go"
 
   from transient_fault_held on clear_fault -> cleared
+    guard  CanClearFaultDirectly
     effect ClearActiveFault
     actor  operator
     code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
 
   from candidate_fault_held on clear_fault -> cleared
+    guard  CanClearFaultDirectly
     effect ClearActiveFault
     actor  operator
     code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
 
   from triage_fault_held on clear_fault -> cleared
+    guard  CanClearFaultDirectly
     effect ClearActiveFault
     actor  operator
     code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
 
   from stale_base_fault_held on clear_fault -> cleared
+    guard  CanClearFaultDirectly
     effect ClearActiveFault
     actor  operator
     code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
 
   from non_retryable_fault_held on clear_fault -> cleared
+    guard  CanClearFaultDirectly
     effect ClearActiveFault
     actor  operator
     code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
 
   from investigating on clear_fault -> cleared
+    guard  CanClearFaultDirectly
     effect ClearActiveFault
     actor  operator
     code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"

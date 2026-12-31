@@ -65,6 +65,9 @@ state fresh_attempt terminal
 state generation_cleared terminal
   rationale: Normal planning or an explicit recovery may resume outside this router call.
 
+state admission_exhausted terminal
+  rationale: Investigation admission exhausted; the item stays held and the durable alert names the failed episode.
+
 event evaluate_breaker
   input { BreakerTripped bool, BreakerReason string }
   output { Action string, Reason string }
@@ -94,7 +97,7 @@ event settle_evidence
   output { Action string, Reason string }
 
 event admit_investigation
-  input { Committed bool }
+  input { Committed bool, AdmissionFailures int }
 
 event settle_investigation
   input { ItemID string, RunID string, InvestigationID string }
@@ -282,7 +285,7 @@ subsystem investigation_recovery
     guard InvestigationNotCommitted
     actor drain
     admission failed
-    witness "admission_retried_next_pass"
+    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode
 
   from run_unjudged_held on admit_investigation -> investigating
     guard InvestigationCommitted
@@ -293,7 +296,7 @@ subsystem investigation_recovery
     guard InvestigationNotCommitted
     actor drain
     admission failed
-    witness "admission_retried_next_pass"
+    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode
 
   from repeating_call_held on admit_investigation -> investigating
     guard InvestigationCommitted
@@ -304,7 +307,7 @@ subsystem investigation_recovery
     guard InvestigationNotCommitted
     actor drain
     admission failed
-    witness "admission_retried_next_pass"
+    bounded AdmissionFailures max=2 escalate=admission_exhausted scope=episode
 
   from investigating on settle_investigation -> generation_cleared
     effect GrantFreshAttempt

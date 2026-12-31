@@ -23,11 +23,12 @@ const (
 	StateRetryAuthorized       State = "retry_authorized"
 	StateRetryRefused          State = "retry_refused"
 	StateCleared               State = "cleared"
+	StateAdmissionExhausted    State = "admission_exhausted"
 	StateRecoveryExhausted     State = "recovery_exhausted"
 )
 
 // MatchState requires one callback per declared state, in declaration order.
-func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func() R, onCandidateFaultHeld func() R, onTriageFaultHeld func() R, onStaleBaseFaultHeld func() R, onStaleBaseRestage func() R, onNonRetryableFaultHeld func() R, onInvestigating func() R, onRetryAuthorized func() R, onRetryRefused func() R, onCleared func() R, onRecoveryExhausted func() R) (R, error) {
+func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func() R, onCandidateFaultHeld func() R, onTriageFaultHeld func() R, onStaleBaseFaultHeld func() R, onStaleBaseRestage func() R, onNonRetryableFaultHeld func() R, onInvestigating func() R, onRetryAuthorized func() R, onRetryRefused func() R, onCleared func() R, onAdmissionExhausted func() R, onRecoveryExhausted func() R) (R, error) {
 	var zero R
 	switch value {
 	case StateUnheld:
@@ -85,6 +86,11 @@ func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
 		}
 		return onCleared(), nil
+	case StateAdmissionExhausted:
+		if onAdmissionExhausted == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onAdmissionExhausted(), nil
 	case StateRecoveryExhausted:
 		if onRecoveryExhausted == nil {
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
@@ -98,7 +104,7 @@ func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateUnheld, StateTransientFaultHeld, StateCandidateFaultHeld, StateTriageFaultHeld, StateStaleBaseFaultHeld, StateStaleBaseRestage, StateNonRetryableFaultHeld, StateInvestigating, StateRetryAuthorized, StateRetryRefused, StateCleared, StateRecoveryExhausted:
+	case StateUnheld, StateTransientFaultHeld, StateCandidateFaultHeld, StateTriageFaultHeld, StateStaleBaseFaultHeld, StateStaleBaseRestage, StateNonRetryableFaultHeld, StateInvestigating, StateRetryAuthorized, StateRetryRefused, StateCleared, StateAdmissionExhausted, StateRecoveryExhausted:
 		return true
 	default:
 		return false
@@ -108,7 +114,7 @@ func (s State) Valid() bool {
 // IsTerminal reports whether s is a declared terminal state.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateStaleBaseRestage, StateCleared, StateRecoveryExhausted:
+	case StateStaleBaseRestage, StateCleared, StateAdmissionExhausted, StateRecoveryExhausted:
 		return true
 	default:
 		return false
@@ -409,9 +415,10 @@ type ExplainStatusOutput struct {
 }
 
 type AdmitInvestigationInput struct {
-	ItemID      string
-	FaultReason string
-	Committed   bool
+	ItemID            string
+	FaultReason       string
+	Committed         bool
+	AdmissionFailures int
 }
 
 type AdmitInvestigationOutput struct {
@@ -440,10 +447,10 @@ type WithdrawRefusedRetryOutput struct {
 }
 
 type RestageHeldStaleBaseInput struct {
-	ItemID       string
-	RunID        string
-	LaneClean    bool
-	SnapshotHeld bool
+	ItemID        string
+	RunID         string
+	LaneClean     bool
+	WorkPreserved bool
 }
 
 type RestageHeldStaleBaseOutput struct {
@@ -514,6 +521,7 @@ type Handlers interface {
 	PlanRetryAuthorized(ctx context.Context, in EvaluatePlanInput) (bool, error)
 	DispatchRetrySupersedesTransientFault(ctx context.Context, in DispatchRetryInput) (bool, error)
 	DispatchRetryUnheld(ctx context.Context, in DispatchRetryInput) (bool, error)
+	CanClearFaultDirectly(ctx context.Context, in ClearFaultInput) (bool, error)
 	HeldStaleBaseRestageProven(ctx context.Context, in RestageHeldStaleBaseInput) (bool, error)
 	ExactRecoveryProved(ctx context.Context, in SettleTypedRecoveryInput) (bool, error)
 	ExactRecoveryUnproved(ctx context.Context, in SettleTypedRecoveryInput) (bool, error)
@@ -869,16 +877,7 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				if err != nil {
 					return TransitionResult{}, err
 				}
-				return TransitionResult{From: state, Event: event, To: StateRetryRefused, Guard: "PlanRetryRefused", Effect: "HoldRefusedRetryInPlan", Actor: "drain", Output: out}, nil
-			}
-			if ok, err := h.PlanRetryAuthorized(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.AllowRetryInPlan(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateRetryAuthorized, Guard: "PlanRetryAuthorized", Effect: "AllowRetryInPlan", Actor: "drain", Output: out}, nil
+				return TransitionResult{From: state, Event: event, To: StateRetryRefused, Guard: "PlanRetryRefused", Effect: "HoldRefusedRetryInPlan", Actor: "view", Output: out}, nil
 			}
 		case EventExplainStatus:
 			in, err := asExplainStatusInput(input)
@@ -906,6 +905,9 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
+				if int64(in.AdmissionFailures) >= 2 {
+					return TransitionResult{From: state, Event: event, To: StateAdmissionExhausted, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain", Escalated: true}, nil
+				}
 				return TransitionResult{From: state, Event: event, To: StateTransientFaultHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
 			}
 		case EventAuthorizeRetry:
@@ -964,11 +966,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if err != nil {
 				return TransitionResult{}, err
 			}
-			out, err := h.ClearActiveFault(ctx, in)
-			if err != nil {
+			if ok, err := h.CanClearFaultDirectly(ctx, in); err != nil {
 				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.ClearActiveFault(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "CanClearFaultDirectly", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 			}
-			return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 		case EventExplainStatus:
 			in, err := asExplainStatusInput(input)
 			if err != nil {
@@ -995,6 +1001,9 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
+				if int64(in.AdmissionFailures) >= 2 {
+					return TransitionResult{From: state, Event: event, To: StateAdmissionExhausted, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain", Escalated: true}, nil
+				}
 				return TransitionResult{From: state, Event: event, To: StateCandidateFaultHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
 			}
 		case EventAuthorizeRetry:
@@ -1035,11 +1044,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if err != nil {
 				return TransitionResult{}, err
 			}
-			out, err := h.ClearActiveFault(ctx, in)
-			if err != nil {
+			if ok, err := h.CanClearFaultDirectly(ctx, in); err != nil {
 				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.ClearActiveFault(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "CanClearFaultDirectly", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 			}
-			return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 		case EventExplainStatus:
 			in, err := asExplainStatusInput(input)
 			if err != nil {
@@ -1066,6 +1079,9 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
+				if int64(in.AdmissionFailures) >= 2 {
+					return TransitionResult{From: state, Event: event, To: StateAdmissionExhausted, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain", Escalated: true}, nil
+				}
 				return TransitionResult{From: state, Event: event, To: StateTriageFaultHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
 			}
 		case EventAuthorizeRetry:
@@ -1115,11 +1131,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if err != nil {
 				return TransitionResult{}, err
 			}
-			out, err := h.ClearActiveFault(ctx, in)
-			if err != nil {
+			if ok, err := h.CanClearFaultDirectly(ctx, in); err != nil {
 				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.ClearActiveFault(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "CanClearFaultDirectly", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 			}
-			return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 		case EventExplainStatus:
 			in, err := asExplainStatusInput(input)
 			if err != nil {
@@ -1146,6 +1166,9 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
+				if int64(in.AdmissionFailures) >= 2 {
+					return TransitionResult{From: state, Event: event, To: StateAdmissionExhausted, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain", Escalated: true}, nil
+				}
 				return TransitionResult{From: state, Event: event, To: StateStaleBaseFaultHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
 			}
 		case EventAuthorizeRetry:
@@ -1181,11 +1204,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if err != nil {
 				return TransitionResult{}, err
 			}
-			out, err := h.ClearActiveFault(ctx, in)
-			if err != nil {
+			if ok, err := h.CanClearFaultDirectly(ctx, in); err != nil {
 				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.ClearActiveFault(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "CanClearFaultDirectly", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 			}
-			return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 		case EventExplainStatus:
 			in, err := asExplainStatusInput(input)
 			if err != nil {
@@ -1226,6 +1253,9 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
+				if int64(in.AdmissionFailures) >= 2 {
+					return TransitionResult{From: state, Event: event, To: StateAdmissionExhausted, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain", Escalated: true}, nil
+				}
 				return TransitionResult{From: state, Event: event, To: StateNonRetryableFaultHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
 			}
 		case EventEvaluatePlan:
@@ -1247,11 +1277,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if err != nil {
 				return TransitionResult{}, err
 			}
-			out, err := h.ClearActiveFault(ctx, in)
-			if err != nil {
+			if ok, err := h.CanClearFaultDirectly(ctx, in); err != nil {
 				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.ClearActiveFault(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "CanClearFaultDirectly", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 			}
-			return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 		case EventExplainStatus:
 			in, err := asExplainStatusInput(input)
 			if err != nil {
@@ -1331,11 +1365,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			if err != nil {
 				return TransitionResult{}, err
 			}
-			out, err := h.ClearActiveFault(ctx, in)
-			if err != nil {
+			if ok, err := h.CanClearFaultDirectly(ctx, in); err != nil {
 				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.ClearActiveFault(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "CanClearFaultDirectly", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 			}
-			return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
 		case EventSettleTypedRecovery:
 			in, err := asSettleTypedRecoveryInput(input)
 			if err != nil {

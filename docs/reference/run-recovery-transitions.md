@@ -62,11 +62,14 @@ stateDiagram-v2
     breaker_repair_awaiting --> breaker_retry_exhausted: settle_breaker_repair (automatic)
     breaker_repair_awaiting --> generation_cleared: recover (manual)
     run_link_missing_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    run_link_missing_held --> run_link_missing_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    run_link_missing_held --> run_link_missing_held: admit_investigation [InvestigationNotCommitted] / AdmissionFailures < 2 / admission: failed (automatic)
+    run_link_missing_held --> admission_exhausted: exhausted (AdmissionFailures >= 2)
     run_unjudged_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    run_unjudged_held --> run_unjudged_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    run_unjudged_held --> run_unjudged_held: admit_investigation [InvestigationNotCommitted] / AdmissionFailures < 2 / admission: failed (automatic)
+    run_unjudged_held --> admission_exhausted: exhausted (AdmissionFailures >= 2)
     repeating_call_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    repeating_call_held --> repeating_call_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    repeating_call_held --> repeating_call_held: admit_investigation [InvestigationNotCommitted] / AdmissionFailures < 2 / admission: failed (automatic)
+    repeating_call_held --> admission_exhausted: exhausted (AdmissionFailures >= 2)
     investigating --> generation_cleared: settle_investigation (automatic)
     run_link_missing_held --> generation_cleared: self_heal [SelfHealCommitted] (automatic)
     run_unjudged_held --> generation_cleared: self_heal [SelfHealCommitted] (automatic)
@@ -77,6 +80,7 @@ stateDiagram-v2
     breaker_retry_exhausted --> [*]
     fresh_attempt --> [*]
     generation_cleared --> [*]
+    admission_exhausted --> [*]
 ```
 
 ## States
@@ -100,6 +104,7 @@ stateDiagram-v2
 | `breaker_retry_exhausted` | terminal | — | — | End automatic recovery with a mechanic alert; the durable item fault stays held and no new generation is granted. |
 | `fresh_attempt` | terminal | — | — | A fresh session may start outside this router call. |
 | `generation_cleared` | terminal | — | — | Normal planning or an explicit recovery may resume outside this router call. |
+| `admission_exhausted` | terminal | — | — | Investigation admission exhausted; the item stays held and the durable alert names the failed episode. |
 
 ## Actors
 
@@ -175,12 +180,12 @@ Admit link, unjudged and repeating-call faults to recovery. A breaker instead re
 | `escalate_whale` | `refuse_breaker_retry` | — | — | — | `breaker_retry_exhausted` | `drain`, automatic | — |
 | `breaker_repair_awaiting` | `settle_breaker_repair` | — | — | — | `breaker_retry_exhausted` | `drain`, automatic | — |
 | `breaker_repair_awaiting` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator`, manual | — |
-| `run_link_missing_held` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
-| `run_link_missing_held` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `run_link_missing_held` | `drain`, automatic, admission `failed` | — |
-| `run_unjudged_held` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
-| `run_unjudged_held` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `run_unjudged_held` | `drain`, automatic, admission `failed` | — |
-| `repeating_call_held` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
-| `repeating_call_held` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `repeating_call_held` | `drain`, automatic, admission `failed` | — |
+| `run_link_missing_held` | `admit_investigation(Committed, AdmissionFailures)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
+| `run_link_missing_held` | `admit_investigation(Committed, AdmissionFailures)` | `InvestigationNotCommitted` | `AdmissionFailures < 2` (escalate -> `admission_exhausted`) | — | `run_link_missing_held` | `drain`, automatic, admission `failed` | — |
+| `run_unjudged_held` | `admit_investigation(Committed, AdmissionFailures)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
+| `run_unjudged_held` | `admit_investigation(Committed, AdmissionFailures)` | `InvestigationNotCommitted` | `AdmissionFailures < 2` (escalate -> `admission_exhausted`) | — | `run_unjudged_held` | `drain`, automatic, admission `failed` | — |
+| `repeating_call_held` | `admit_investigation(Committed, AdmissionFailures)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
+| `repeating_call_held` | `admit_investigation(Committed, AdmissionFailures)` | `InvestigationNotCommitted` | `AdmissionFailures < 2` (escalate -> `admission_exhausted`) | — | `repeating_call_held` | `drain`, automatic, admission `failed` | — |
 | `investigating` | `settle_investigation(ItemID, RunID, InvestigationID)` | — | — | `GrantFreshAttempt` | `generation_cleared` | `drain`, automatic | — |
 | `run_link_missing_held` | `self_heal(Committed)` | `SelfHealCommitted` | — | — | `generation_cleared` | `drain`, automatic | — |
 | `run_unjudged_held` | `self_heal(Committed)` | `SelfHealCommitted` | — | — | `generation_cleared` | `drain`, automatic | — |
