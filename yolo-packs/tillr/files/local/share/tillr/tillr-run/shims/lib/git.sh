@@ -462,6 +462,22 @@ shim__git_ro_deny() {
 
 shim__git_judge_read_only() {
     case $__gsub in
+        clone)
+            for __gcl_a in "$@"; do
+                case $__gcl_a in
+                    -h | --help) return 0 ;;
+                esac
+            done
+            __gcl_target=$(shim__git_clone_target "$@")
+            if [ -n "$__gcl_target" ] && ! shim__git_path_live "$__gcl_target"; then
+                if { [ -n "${TILLR_SCRATCH_DIR:-}" ] && shim_within "$__gcl_target" "$(shim__git_resolve_target "$TILLR_SCRATCH_DIR" "")"; } ||
+                    { [ -n "${TMPDIR:-}" ] && shim_within "$__gcl_target" "$(shim__git_resolve_target "$TMPDIR" "")"; }; then
+                    return 0
+                fi
+            fi
+            shim__git_ro_deny "clone"
+            return
+            ;;
         status | log | show | diff | rev-parse | rev-list | cat-file | ls-files | ls-tree | merge-base | describe | shortlog | blame | grep | for-each-ref | show-ref | name-rev | check-ignore | check-attr | count-objects | fsck | verify-commit | verify-tag | version | help)
             return 0
             ;;

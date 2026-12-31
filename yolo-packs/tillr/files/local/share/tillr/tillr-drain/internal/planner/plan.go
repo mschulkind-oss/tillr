@@ -2567,10 +2567,28 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			selectedW := w
 			reusedFrom := 0
 			e := p.returnedEnding(item.ItemID)
-			if forcedPilot || (p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil) {
+			restagedRetry := false
+			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {
+				if row, ok := retries[item.ItemID]; ok && row.RequestedBy == "drain:restage-stale-base" {
+					restagedRetry = true
+				} else if retry.SupersedesRunID != "" {
+					if err := p.withReader(func(r *store.Reader) error {
+						var exists int
+						qErr := r.QueryRow(`SELECT 1 FROM events WHERE kind='drain.restage-done' AND object_id=? LIMIT 1`, retry.SupersedesRunID).Scan(&exists)
+						if qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
+							return qErr
+						}
+						restagedRetry = exists == 1
+						return nil
+					}); err != nil {
+						return nil, nil, storelog.ReadFailure(err)
+					}
+				}
+			}
+			if forcedPilot || restagedRetry || (p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil) {
 				e = nil
 			}
-			if retry := p.retryFor(item.ItemID); !forcedPilot && retry != nil && retry.Refusal == "" && loadErr == nil {
+			if retry := p.retryFor(item.ItemID); !forcedPilot && !restagedRetry && retry != nil && retry.Refusal == "" && loadErr == nil {
 				c := withRetryOrigin(p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID), RetryOriginOperator)
 				if c != nil && !c.Available {
 					e = nil
@@ -2722,7 +2740,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					e = nil
 				}
 			}
-			if _, retrying := retries[item.ItemID]; retrying && !retainedGraph && w != nil && loadErr == nil && hasNodes {
+			if _, retrying := retries[item.ItemID]; retrying && !restagedRetry && !retainedGraph && w != nil && loadErr == nil && hasNodes {
 				reusedFrom = p.nextAttempt(item.ItemID) - 1
 				if n := p.nodeCounts[item.ItemID]; n > 0 {
 					reusedFrom = n
@@ -2850,7 +2868,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				}
 			}
 			var retryFromNode *runhistory.RetryFromNodePayload
-			if w != nil && loadErr == nil {
+			if w != nil && loadErr == nil && !restagedRetry {
 				if r := p.retryFor(item.ItemID); r != nil {
 					if fn, ok := p.RetryFromNodes[item.ItemID][r.retryID]; ok && fn.FromNode != "" {
 						for idx, st := range w.Stages {
@@ -7769,14 +7787,36 @@ func nodeSessionDeltaPrompt(root string, d *Decision, binding *flowgraph.NodeSes
 	prompt := "Continue the same attempt for node " + binding.NodeID + " in this session from your prior run " + binding.LastRunID + ". Review only the current delta before acting."
 	if d.Returned != nil {
 		prompt += " Prior verdict: " + strings.TrimSpace(d.Returned.Detail)
-	} else if d.PreviousReport != "" {
-		prompt += " New input: " + d.PreviousReport + "."
+	} else if excerpt := readContinuationReportExcerpt(d.PreviousReport, 4096); excerpt != "" {
+		prompt += "\n\nNew input from prior node report:\n\n" + excerpt
 	}
 	prompt += " Inspect the current checkout and changed requirements; do not replay the original brief."
 	if root != "" && d.RunRequest != nil && d.RunRequest.RunID != "" && d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
 		prompt += "\n" + flowgraph.ContinuationOutputsNotice(nodeOutputsDir(root, d.RunRequest.RunID), binding.LastRunID, d.Workflow.Stages[d.NodeIndex])
 	}
 	return prompt
+}
+
+func readContinuationReportExcerpt(path string, maxBytes int) string {
+	if path == "" || maxBytes <= 0 {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	truncated := len(raw) > maxBytes
+	if truncated {
+		raw = raw[:maxBytes]
+	}
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return ""
+	}
+	if truncated {
+		text += "\n...[truncated]"
+	}
+	return text
 }
 
 func applyNodeSessionBindings(r *store.Reader, root string, envelopes []record.Envelope) error {

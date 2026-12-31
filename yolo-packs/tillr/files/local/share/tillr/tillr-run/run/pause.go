@@ -485,7 +485,7 @@ func prepareContinuationSession(req Request, kind, lane, worktree, durable, acce
 			notice = append(notice, []byte("\nThis is a new run record in your existing session. Use the continuation delta above, inspect the current checkout, and make only the newly requested change.\n")...)
 		}
 	}
-	if outputsDir != "" && !strings.Contains(string(notice), outputsDir) {
+	if outputsDir != "" && !strings.Contains(string(notice), outputsDir) && !strings.Contains(req.ResumePrompt, "Fix the verdict file and rewrite ") {
 		notice = append(notice, []byte("\nThe current run's writable artifacts directory (TILLR_OUTPUTS_DIR) is "+outputsDir+". Write every declared output there. Any earlier run's .tillr/loop/<prior-run-id>/artifacts directory is read-only and must not be written to.\n")...)
 	}
 	if req.FreshSession || kind == PauseCannotResume {

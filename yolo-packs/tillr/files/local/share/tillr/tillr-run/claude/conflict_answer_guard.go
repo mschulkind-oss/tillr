@@ -42,6 +42,13 @@ func conflictAnswerRefusalFor(contract *nodeEndingContract, durable, summary, re
 			return ""
 		}
 	}
+	if durable != "" {
+		for _, name := range []string{"report.md", "node-report.md"} {
+			if data, err := os.ReadFile(filepath.Join(durable, name)); err == nil && hasAnswerLine(string(data)) {
+				return ""
+			}
+		}
+	}
 	return conflictAnswerRefusal + commitCheckNote(durable)
 }
 
@@ -96,9 +103,20 @@ func stripMarkdownEmphasis(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// drainNoAmendmentLine mirrors parseNoAmendmentReport: a NO-AMENDMENT: line (any case) with a reason.
+// drainNoAmendmentLine mirrors parseNoAmendmentReport: a NO-AMENDMENT: line (any case) with a reason,
+// tolerating leading markdown headings (#), list bullets (- / *), or bolded label (**NO-AMENDMENT:**).
 func drainNoAmendmentLine(raw string) bool {
-	t := stripMarkdownEmphasis(raw)
+	t := strings.TrimSpace(raw)
+	if strings.HasPrefix(t, "#") {
+		t = strings.TrimSpace(strings.TrimLeft(t, "#"))
+	} else if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
+		t = strings.TrimSpace(t[2:])
+	}
+	t = stripMarkdownEmphasis(t)
+	const boldPrefix = "**NO-AMENDMENT:**"
+	if len(t) >= len(boldPrefix) && strings.EqualFold(t[:len(boldPrefix)], boldPrefix) {
+		t = "NO-AMENDMENT:" + t[len(boldPrefix):]
+	}
 	const prefix = "NO-AMENDMENT:"
 	if len(t) < len(prefix) || !strings.EqualFold(t[:len(prefix)], prefix) {
 		return false

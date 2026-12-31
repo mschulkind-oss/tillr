@@ -218,16 +218,16 @@ func TestValidatorRepairResumePromptOmitsConflictingOutputsDir(t *testing.T) {
 	}
 
 	req := run.Request{
-		RunID:      "run-repair-r2",
-		ItemID:     laneID,
-		NodeID:     "judge",
-		Seat:       "review",
-		LaneID:     laneID,
-		Backend:    "pi",
-		Access:     run.AccessReadOnly,
-		Command:    []string{script},
-		WorkingDir: "worktree",
-		Resume:     true,
+		RunID:        "run-repair-r2",
+		ItemID:       laneID,
+		NodeID:       "judge",
+		Seat:         "review",
+		LaneID:       laneID,
+		Backend:      "pi",
+		Access:       run.AccessReadOnly,
+		Command:      []string{script},
+		WorkingDir:   "worktree",
+		Resume:       true,
 		ResumePrompt: "Your verdict file " + scratchVerdict + " was refused by the validator:\n\nmissing field\n\nFix the verdict file and rewrite " + scratchVerdict + ", then return RESULT: done. Do not edit, stage, or commit anything in the worktree.",
 	}
 	env, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: filepath.Join(tillrDir, "lanes"), Now: time.Date(2026, 12, 31, 21, 0, 0, 0, time.UTC)})
