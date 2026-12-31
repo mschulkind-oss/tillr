@@ -150,6 +150,15 @@ rc=0
     >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
 expect "conflict-answer absolute report accepted: exit 0" 0 "$rc"
 
+# Durable report.md with markdown/bullet NO-AMENDMENT is accepted even when --report is omitted.
+new_case conflict-answer-durable-report-omitted
+printf '# Ruling\n\n- **NO-AMENDMENT:** preserve existing design thresholds\n' > "$case_dir/durable/report.md"
+rc=0
+(cd "$case_dir/work" && env TILLR_NODE_ENDING_CONTRACT="$conflict_contract" \
+    YOLO_DURABLE_DIR="$case_dir/durable" "$ending_guard" record finish_node --summary "Preserved existing thresholds.") \
+    >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
+expect "conflict-answer durable report.md without --report accepted: exit 0" 0 "$rc"
+
 new_case incomplete-background-wait
 printf '{"status":"SUCCESS","response":"Still waiting on run-fork-units.mjs to finish.\\nRESULT: done\\n"}' > "$case_dir/turn.out"
 rc=0

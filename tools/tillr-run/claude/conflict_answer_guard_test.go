@@ -99,6 +99,17 @@ func TestConflictAnswerRefusalIgnoresOtherKinds(t *testing.T) {
 	}
 }
 
+func TestConflictAnswerFinishAcceptsDurableReportWithoutReportPath(t *testing.T) {
+	durable, contract := conflictAnswerRepo(t)
+	if err := os.WriteFile(filepath.Join(durable, "report.md"), []byte("# Ruling\n\n- **NO-AMENDMENT:** preserve existing design thresholds\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result := endingTestCall(t, contract, durable, "finish_node", map[string]any{"summary": "Preserved existing thresholds."})
+	if endingTestIsError(result) {
+		t.Fatalf("durable report.md with NO-AMENDMENT must be accepted even when report_path is omitted: %v", result)
+	}
+}
+
 func endingTestText(result map[string]any) string {
 	content, _ := result["content"].([]any)
 	var b strings.Builder

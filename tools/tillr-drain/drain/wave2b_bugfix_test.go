@@ -93,6 +93,86 @@ func TestReportedBlockNoAmendmentNextActorBuild(t *testing.T) {
 	}
 }
 
+func TestReportedBlockNoAmendmentWithoutNextActorAndBodyRef(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+
+	s, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflict := item.Conflict{
+		ConflictID:      "conflict-run-item-a-a2-n0",
+		ItemID:          "item-a",
+		RunID:           "run-item-a-a1-n1",
+		BodyRef:         "docs/design/piano.md#item-a",
+		Text:            "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: check wording",
+		Status:          "raised",
+		WaitingOn:       "design",
+		BlockedCriteria: []string{"c1"},
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return item.RecordConflict(tx, conflict, l.cfg.Now().UTC())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	wf := &Workflow{
+		Name:    "conflict-answer",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "answer", Kind: "agent", Seat: "design", Access: "write"},
+		},
+	}
+	d := Decision{
+		ItemID:        "item-a",
+		Seat:          "design",
+		Attempt:       2,
+		Workflow:      wf,
+		NodeIndex:     0,
+		BlockConflict: &conflict,
+		RunRequest:    &run.Request{RunID: "run-item-a-a2-n1", ItemID: "item-a", Backend: "fixture"},
+	}
+	log := "- **NO-AMENDMENT:** preserve existing design thresholds and legacy fixture isolation\nRESULT: blocked\n"
+	if err := l.reportedBlock(ctx, d, log); err != nil {
+		t.Fatalf("reportedBlock: %v", err)
+	}
+
+	r, err := store.OpenRead(ctx, f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	var cause, nextActor, evidence string
+	if err := r.ReadTx(ctx, func(rr *store.Reader) error {
+		return rr.QueryRow(`SELECT cause, next_actor, evidence FROM node_endings WHERE run_id = ?`, d.RunRequest.RunID).Scan(&cause, &nextActor, &evidence)
+	}); err != nil {
+		t.Fatalf("query node_endings: %v", err)
+	}
+	if cause != "objection" || nextActor != "build" {
+		t.Fatalf("node_endings = (cause=%q, next_actor=%q, evidence=%q), want (objection, build)", cause, nextActor, evidence)
+	}
+	if !strings.Contains(evidence, "preserve existing design thresholds") {
+		t.Fatalf("node_endings evidence = %q, want NO-AMENDMENT reason", evidence)
+	}
+
+	var payload string
+	if err := r.ReadTx(ctx, func(rr *store.Reader) error {
+		return rr.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = 'item-a' ORDER BY seq DESC LIMIT 1`, item.ConflictKind).Scan(&payload)
+	}); err != nil {
+		t.Fatalf("query conflict event: %v", err)
+	}
+	var saved item.Conflict
+	if err := json.Unmarshal([]byte(payload), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Status != "answered" || saved.WaitingOn != "build" {
+		t.Fatalf("conflict = (status=%q, waiting_on=%q), want (answered, build)", saved.Status, saved.WaitingOn)
+	}
+}
+
 func TestReportedBlockNonLandingObstacleHold(t *testing.T) {
 	f, l, _ := workflowLoopFixture(t, "")
 	l.nonLanding = true

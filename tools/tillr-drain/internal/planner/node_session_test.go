@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -183,5 +184,47 @@ func TestAmendedRequestDoesNotRebindVerifierSession(t *testing.T) {
 	}
 	if d.NodeSession != nil || d.RunRequest.SessionTurn || d.RunRequest.ResumePrompt != "" {
 		t.Fatalf("amended request rebound the stale verifier: session=%+v turn=%v prompt=%q", d.NodeSession, d.RunRequest.SessionTurn, d.RunRequest.ResumePrompt)
+	}
+}
+
+func TestNodeSessionContinuationInlinesPreviousReportWithoutDotTillrPath(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return flowgraph.WriteNodeSession(tx, flowgraph.NodeSessionBinding{
+			ItemID: "item-a", NodeID: "work", Seat: "build", Backend: "fixture", Route: "model-a",
+			SessionID: "s1", LastRunID: "run-item-a-a4-n1", TranscriptLocator: "t.log", UpdatedAt: 1,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	reportPath := filepath.Join(root, ".tillr", "loop", "run-item-a-a4-n1", "node-report.md")
+	if err := os.MkdirAll(filepath.Dir(reportPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reportPath, []byte("Fix the piano core trunk threshold in config.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := Decision{
+		ItemID:         "item-a",
+		Seat:           "build",
+		PreviousReport: reportPath,
+		Workflow:       &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "work", Seat: "build", Access: "write"}}},
+		RunRequest:     &run.Request{ItemID: "item-a", RunID: "run-item-a-a4-n2", Backend: "fixture", Seat: "build", Command: []string{"fixture", "--model", "model-a"}},
+	}
+	if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, root, &d) }); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(d.RunRequest.ResumePrompt, ".tillr/") || strings.Contains(d.RunRequest.ResumePrompt, "node-report.md") {
+		t.Fatalf("continuation prompt must not reference .tillr/ node-report.md path:\n%s", d.RunRequest.ResumePrompt)
+	}
+	if !strings.Contains(d.RunRequest.ResumePrompt, "Fix the piano core trunk threshold in config.") {
+		t.Fatalf("continuation prompt must inline previous report contents:\n%s", d.RunRequest.ResumePrompt)
 	}
 }

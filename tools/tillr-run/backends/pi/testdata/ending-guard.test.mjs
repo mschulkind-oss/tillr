@@ -226,3 +226,12 @@ test("non-conflict finish_node is unchanged by the answer rules", () =>
 		const out = await callTool(pi, "finish_node", { summary: "Plain report, no answer line." });
 		assert.match(out.content[0].text, /^Node finished: /);
 	}));
+
+test("conflict-answer accepts NO-AMENDMENT in durable report.md when report_path is omitted and with markdown/bullet formatting", () =>
+	withContract(conflictContract, async (dir) => {
+		writeFileSync(join(dir, "durable", "report.md"), "# Ruling\n\n- **NO-AMENDMENT:** preserve existing design thresholds\n");
+		const pi = fakePi();
+		endingGuard(pi);
+		const out = await callTool(pi, "finish_node", { summary: "Preserved existing thresholds." });
+		assert.match(out.content[0].text, /^Node finished: /);
+	}));

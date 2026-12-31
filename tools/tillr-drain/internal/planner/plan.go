@@ -7769,14 +7769,36 @@ func nodeSessionDeltaPrompt(root string, d *Decision, binding *flowgraph.NodeSes
 	prompt := "Continue the same attempt for node " + binding.NodeID + " in this session from your prior run " + binding.LastRunID + ". Review only the current delta before acting."
 	if d.Returned != nil {
 		prompt += " Prior verdict: " + strings.TrimSpace(d.Returned.Detail)
-	} else if d.PreviousReport != "" {
-		prompt += " New input: " + d.PreviousReport + "."
+	} else if excerpt := readContinuationReportExcerpt(d.PreviousReport, 4096); excerpt != "" {
+		prompt += "\n\nNew input from prior node report:\n\n" + excerpt
 	}
 	prompt += " Inspect the current checkout and changed requirements; do not replay the original brief."
 	if root != "" && d.RunRequest != nil && d.RunRequest.RunID != "" && d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
 		prompt += "\n" + flowgraph.ContinuationOutputsNotice(nodeOutputsDir(root, d.RunRequest.RunID), binding.LastRunID, d.Workflow.Stages[d.NodeIndex])
 	}
 	return prompt
+}
+
+func readContinuationReportExcerpt(path string, maxBytes int) string {
+	if path == "" || maxBytes <= 0 {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	truncated := len(raw) > maxBytes
+	if truncated {
+		raw = raw[:maxBytes]
+	}
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return ""
+	}
+	if truncated {
+		text += "\n...[truncated]"
+	}
+	return text
 }
 
 func applyNodeSessionBindings(r *store.Reader, root string, envelopes []record.Envelope) error {

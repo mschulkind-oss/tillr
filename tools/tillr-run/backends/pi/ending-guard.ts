@@ -70,9 +70,11 @@ function stripMarkdownEmphasis(s: string): string {
 	return s.trim().replace(/^\*\*/, "").replace(/\*\*$/, "").trim();
 }
 
-// drainNoAmendmentLine mirrors parseNoAmendmentReport: NO-AMENDMENT: (any case) with a reason.
+// drainNoAmendmentLine mirrors parseNoAmendmentReport: NO-AMENDMENT: (any case) with a reason,
+// tolerating leading markdown headings (#), list bullets (- / *), or bolded label (**NO-AMENDMENT:**).
 function drainNoAmendmentLine(raw: string): boolean {
-	const t = stripMarkdownEmphasis(raw);
+	let t = raw.trim().replace(/^#+\s*/, "").replace(/^[-*]\s+/, "");
+	t = stripMarkdownEmphasis(t).replace(/^\*\*NO-AMENDMENT:\*\*/i, "NO-AMENDMENT:");
 	return t.length >= 13 && t.slice(0, 13).toUpperCase() === "NO-AMENDMENT:" && t.slice(13).trim() !== "";
 }
 
@@ -122,6 +124,15 @@ function conflictAnswerRefusal(contract: EndingContract, summary: string, report
 			if (hasAnswerLine(readFileSync(resolve(process.cwd(), reportPath), "utf8"))) return undefined;
 		} catch {
 			// unreadable report: no answer from it
+		}
+	}
+	if (durable) {
+		for (const name of ["report.md", "node-report.md"]) {
+			try {
+				if (hasAnswerLine(readFileSync(join(durable, name), "utf8"))) return undefined;
+			} catch {
+				// missing or unreadable default report: ignore
+			}
 		}
 	}
 	let note = "";

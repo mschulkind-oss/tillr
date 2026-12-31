@@ -367,8 +367,16 @@ func parseNoAmendmentReport(log string) (bool, string) {
 
 func noAmendmentMarker(line string) (value string, found, section bool) {
 	trimmed := strings.TrimSpace(line)
-	trimmed = strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
+	if strings.HasPrefix(trimmed, "#") {
+		trimmed = strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
+	} else if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
+		trimmed = strings.TrimSpace(trimmed[2:])
+	}
 	trimmed = stripMarkdownEmphasis(trimmed)
+	const boldPrefix = "**NO-AMENDMENT:**"
+	if len(trimmed) >= len(boldPrefix) && strings.EqualFold(trimmed[:len(boldPrefix)], boldPrefix) {
+		trimmed = "NO-AMENDMENT:" + trimmed[len(boldPrefix):]
+	}
 	if len(trimmed) >= len("NO-AMENDMENT:") && strings.EqualFold(trimmed[:len("NO-AMENDMENT:")], "NO-AMENDMENT:") {
 		return strings.TrimSpace(trimmed[len("NO-AMENDMENT:"):]), true, false
 	}
