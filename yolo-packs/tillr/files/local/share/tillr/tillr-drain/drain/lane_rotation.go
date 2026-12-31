@@ -68,6 +68,20 @@ func (l *Loop) takeLaneOutOfRotation(ctx context.Context, refusal *LaneRefusalEr
 	return err
 }
 
+// extractUntrackedFile extracts the first untracked filename from a dirty-lane
+// detail string (e.g. "lane lane-1 holds uncommitted work (?? .nobackup)").
+func extractUntrackedFile(detail string) string {
+	idx := strings.Index(detail, "(?? ")
+	if idx < 0 {
+		return ""
+	}
+	rest := detail[idx+len("(?? "):]
+	if end := strings.IndexByte(rest, ')'); end >= 0 {
+		rest = rest[:end]
+	}
+	return strings.TrimSpace(rest)
+}
+
 func (l *Loop) recordLaneRefusal(ctx context.Context, refusal *LaneRefusalError) (time.Time, error) {
 	lane := refusal.LaneID
 	if l.laneConditions == nil {
@@ -94,7 +108,11 @@ func (l *Loop) recordLaneRefusal(ctx context.Context, refusal *LaneRefusalError)
 	c.staleBaseAfterAdvance = false
 	c.staleBaseBlockerKey = ""
 	if !c.recorded {
-		if err := appendLaneEvent(ctx, l.cfg.Store, laneRefusedKind, lane, laneRefusal{LaneID: lane, Reason: c.reason, Detail: c.detail, Remedy: c.remedy, LeftBy: c.leftBy, EndedRunID: c.endedRunID}, c.at); err != nil {
+		untrackedFile := ""
+		if c.reason == ReasonLaneUncommittedWork {
+			untrackedFile = extractUntrackedFile(c.detail)
+		}
+		if err := appendLaneEvent(ctx, l.cfg.Store, laneRefusedKind, lane, laneRefusal{LaneID: lane, Reason: c.reason, Detail: c.detail, Remedy: c.remedy, LeftBy: c.leftBy, EndedRunID: c.endedRunID, UntrackedFile: untrackedFile}, c.at); err != nil {
 			return c.at, err
 		}
 		c.recorded = true

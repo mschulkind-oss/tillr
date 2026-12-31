@@ -1,0 +1,32 @@
+# Incident (TILLR-434): Alert immediately when >=2 lanes are excluded with
+# lane-holds-uncommitted-work on the exact same untracked filename (e.g. .nobackup).
+
+[[rule]]
+id = "drain-dirty-lane-sentinel"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.lane-refused"]
+
+[rule.when]
+group_by = "untracked_file"
+pattern = "count_in_window"
+match = 'event.reason == "lane-holds-uncommitted-work" and event.untracked_file != ""'
+distinct_by = "lane_id"
+threshold = 2
+window = "2h"
+
+[rule.guidance]
+summary = "Dirty-lane sentinel: {{count}} distinct lanes were excluded with lane-holds-uncommitted-work on untracked file {{subject}}."
+check = [
+  "Inspect why multiple lanes are leaving {{subject}} untracked (latest lane {{event.lane_id}}, left_by {{event.left_by}}).",
+]
+do = [
+  "Fix the harness or staging filter leaking {{subject}} across lanes and restore the affected lanes.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]

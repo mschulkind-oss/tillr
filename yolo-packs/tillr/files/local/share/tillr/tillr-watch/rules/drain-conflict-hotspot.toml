@@ -1,0 +1,31 @@
+# Incident (TILLR-434): Multiple independent items hitting squash/stage
+# conflicts on the same file path within 2h indicate an unserialized hotspot.
+
+[[rule]]
+id = "drain-conflict-hotspot"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["land.conflict-path"]
+
+[rule.when]
+group_by = "path"
+pattern = "count_in_window"
+distinct_by = "item_id"
+threshold = 2
+window = "2h"
+
+[rule.guidance]
+summary = "Conflict hotspot on {{subject}}: {{count}} distinct items hit land/stage conflicts on this path within {{when.window}} (latest item {{event.item_id}})."
+check = [
+  "Inspect the items conflicting on {{subject}} (latest {{event.item_id}}, run {{event.run_id}}) and check whether a shared generated/registry file needs serialization or [[land.regenerators]].",
+]
+do = [
+  "Serialize, re-scope, or move {{subject}} into [[land.regenerators]] so concurrent items stop colliding.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]

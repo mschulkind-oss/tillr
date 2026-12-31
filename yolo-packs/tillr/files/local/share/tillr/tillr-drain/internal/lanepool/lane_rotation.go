@@ -96,6 +96,8 @@ type LaneRefusal struct {
 	LeftBy string `json:"left_by"`
 	// EndedRunID is omitted unless the reason is lane-run-children-live and the run is known.
 	EndedRunID string `json:"ended_run_id,omitempty"`
+	// UntrackedFile is populated for lane-holds-uncommitted-work when an untracked path (?? <path>) caused the refusal.
+	UntrackedFile string `json:"untracked_file,omitempty"`
 }
 
 // LaneCondition is one lane's refusal as this loop session knows it. Out is whether the lane

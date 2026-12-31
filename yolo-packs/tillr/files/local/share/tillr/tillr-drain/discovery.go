@@ -119,6 +119,20 @@ func tillrDrainSchema() discovery.Schema {
 				Example: "tillr-drain context status --json",
 			},
 			{
+				Name:    "pprof",
+				Group:   "Inspection",
+				Short:   "Inspect live or automatic pprof captures from the drain loop",
+				Usage:   "tillr-drain pprof [--root DIR] [--kind KIND] [--list | --latest]",
+				Example: "tillr-drain pprof --root . --latest",
+			},
+			{
+				Name:    "report-perf",
+				Group:   "Inspection",
+				Short:   "Summarize flight-recorder captures, pprof top tables, and pass latencies",
+				Usage:   "tillr-drain report-perf [--root DIR] [--store PATH] [--profiles DIR] [--json] [--file-flapboard | --ticket ID]",
+				Example: "tillr-drain report-perf --root . --json",
+			},
+			{
 				Name:    "boundary",
 				Group:   "Inspection",
 				Short:   "Record and compare write boundaries before and after a run",

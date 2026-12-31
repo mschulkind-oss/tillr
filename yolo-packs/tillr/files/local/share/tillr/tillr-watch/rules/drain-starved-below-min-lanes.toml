@@ -1,0 +1,33 @@
+# Incident (TILLR-433): Alert when dispatchable ready work waits for >=5m while
+# active_workers stays below min_lanes (especially 0) due to host-pressure or
+# stranded slot holds, excluding intentional disk-budget waits.
+
+[[rule]]
+id = "drain-starved-below-min-lanes"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.slot-idle", "drain.slot-idle-cleared"]
+
+[rule.when]
+group_by = "global"
+pattern = "duration_without_event"
+after = 'event.kind == "drain.slot-idle" and event.min_lanes > 0 and event.active_workers < event.min_lanes and event.ready_count > 0 and not (event.waiting_on_disk == true)'
+match = 'event.kind == "drain.slot-idle-cleared"'
+threshold_duration = "5m"
+window = "24h"
+
+[rule.guidance]
+summary = "Drain is starved below min_lanes ({{event.active_workers}}/{{event.min_lanes}} active workers) for {{elapsed}} while ready items ({{event.ready_items}}) wait ({{event.reasons}})."
+check = [
+  "Run tillr drain why and tillr drain workers to see whether host-pressure throttling or stranded lane leases are holding active workers below {{event.min_lanes}}.",
+]
+do = [
+  "Clear the host-pressure or stranded lease holding active_workers below min_lanes.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]

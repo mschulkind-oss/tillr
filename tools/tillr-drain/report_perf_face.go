@@ -21,15 +21,15 @@ import (
 )
 
 type perfReport struct {
-	Build           string                   `json:"build"`
-	CaptureDir      string                   `json:"capture_dir,omitempty"`
-	Metrics         *pprofsock.CaptureMeta   `json:"metrics,omitempty"`
-	ActivePressure  *pprofsock.PressureBreach `json:"active_pressure,omitempty"`
-	CPUTop          string                   `json:"cpu_top,omitempty"`
-	AllocTop        string                   `json:"alloc_top,omitempty"`
-	SlowPassSteps   []perfPassStepSummary    `json:"slow_pass_steps,omitempty"`
-	TicketFiled     string                   `json:"ticket_filed,omitempty"`
-	AlertSettled    string                   `json:"alert_settled,omitempty"`
+	Build          string                    `json:"build"`
+	CaptureDir     string                    `json:"capture_dir,omitempty"`
+	Metrics        *pprofsock.CaptureMeta    `json:"metrics,omitempty"`
+	ActivePressure *pprofsock.PressureBreach `json:"active_pressure,omitempty"`
+	CPUTop         string                    `json:"cpu_top,omitempty"`
+	AllocTop       string                    `json:"alloc_top,omitempty"`
+	SlowPassSteps  []perfPassStepSummary     `json:"slow_pass_steps,omitempty"`
+	TicketFiled    string                    `json:"ticket_filed,omitempty"`
+	AlertSettled   string                    `json:"alert_settled,omitempty"`
 }
 
 type perfPassStepSummary struct {

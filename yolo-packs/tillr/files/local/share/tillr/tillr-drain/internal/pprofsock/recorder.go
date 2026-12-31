@@ -83,6 +83,7 @@ type RecorderConfig struct {
 	PressureAllocMB   float64
 	PressureIOMB      float64
 	PressureCaptures  int
+	OnPressure        func(breach *PressureBreach)
 	Sampler           Sampler
 	Now               func() time.Time
 	Capture           CaptureFunc
@@ -284,6 +285,9 @@ func StartRecorder(parent context.Context, root string, client *http.Client, cfg
 					if err := clearActivePressure(filepath.Join(root, ".tillr", "loop", "profiles")); err != nil {
 						logf("warning: could not clear pressure marker: %v", err)
 					}
+					if cfg.OnPressure != nil {
+						cfg.OnPressure(nil)
+					}
 				}
 				windows := max(pressureCPU, max(pressureAlloc, pressureIO))
 				if !pressureAlerted && windows >= cfg.PressureCaptures {
@@ -344,6 +348,10 @@ func recordPressureBreach(root string, cfg RecorderConfig, sample Sample, window
 	}
 	if err := writeActivePressure(profiles, raw); err != nil {
 		logf(`{"level":"warn","event":"perf.pressure.breach","error":%q}`, err)
+	}
+	if cfg.OnPressure != nil {
+		cp := breach
+		cfg.OnPressure(&cp)
 	}
 	logf("%s", raw)
 }

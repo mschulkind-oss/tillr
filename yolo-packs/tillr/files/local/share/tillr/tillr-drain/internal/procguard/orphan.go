@@ -1764,6 +1764,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 					}
 				}
 			}
+			if work.Examiner != nil {
+				if err := h.AppendEffect(tx, ExaminationOwnerKind, id, (*LoopOwner)(nil), at); err != nil {
+					return err
+				}
+			}
 			if err := h.AppendEffect(tx, ExaminationReleasedKind, id, examinationReleasedPayload{
 				Cause:    LaneReleaseReap,
 				Evidence: "interrupted-and-continued: in-progress examination lost its loop owner; releasing examination claim",

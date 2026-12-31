@@ -244,19 +244,25 @@ func LoadPendingHistoryStateCached(r *store.Reader, readOnly bool) (*PendingHist
 	return base, nil
 }
 
-// reopenedWithHistory reports whether an item became active since the cached state was
-// extended and has pending events that state may lack. A cold read omits closed items, so
-// folding only the new events would hide what the item did before it was closed.
-func reopenedWithHistory(r *store.Reader, before, now map[string]bool, through int64) (bool, error) {
+// reopenedItemsWithHistory returns item IDs that became active since the cached state
+// was extended and have pending events that state may lack. A cold read omits closed
+// items, so folding only new events would hide what the item did before it was closed.
+func reopenedItemsWithHistory(r *store.Reader, before, now map[string]bool, through int64) ([]string, error) {
+	var reopened []string
 	for itemID := range now {
 		if before[itemID] {
 			continue
 		}
-		if found, err := pendingprojection.HasHistory(r, itemID, through); err != nil || found {
-			return found, err
+		found, err := pendingprojection.HasHistory(r, itemID, through)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			reopened = append(reopened, itemID)
 		}
 	}
-	return false, nil
+	sort.Strings(reopened)
+	return reopened, nil
 }
 
 func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*PendingHistoryState, error) {
@@ -297,11 +303,11 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 		if active, err = pendingprojection.ActiveItems(r); err != nil {
 			return nil, err
 		}
-		reopened, err := reopenedWithHistory(r, cachedActive, active, lastEventHead)
+		reopenedIDs, err := reopenedItemsWithHistory(r, cachedActive, active, lastEventHead)
 		if err != nil {
 			return nil, err
 		}
-		if !pendingChanged && !reopened {
+		if !pendingChanged && len(reopenedIDs) == 0 {
 			if readOnly {
 				entry.mu.Lock()
 				if entry.state == cachedState && eventHead > entry.lastEventHead {
@@ -317,14 +323,37 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 			return nil, err
 		}
 		if same {
-			same = !reopened
-		}
-		if same {
-			meta := PendingFoldMeta{COW: true}
-			if err := FoldPendingHistoryWithMeta(r, lastEventHead, cachedState, nil, &meta); err != nil {
-				return nil, err
+			nextState := cachedState
+			cloned := false
+			newAnchor := anchor
+			newLastPending := lastPending
+			if len(reopenedIDs) > 0 {
+				reopenedEvents, err := readProjectedPendingEvents(r, reopenedIDs, nil)
+				if err != nil {
+					return nil, err
+				}
+				if len(reopenedEvents) > 0 {
+					meta := PendingFoldMeta{COW: true}
+					if err := FoldPendingHistoryWithMeta(r, 0, nextState, reopenedEvents, &meta); err != nil {
+						return nil, err
+					}
+					nextState = meta.State
+					cloned = true
+				}
 			}
-			if meta.Count == 0 {
+			if pendingChanged {
+				meta := PendingFoldMeta{COW: !cloned}
+				if err := FoldPendingHistoryWithMeta(r, lastEventHead, nextState, nil, &meta); err != nil {
+					return nil, err
+				}
+				if meta.Count > 0 {
+					nextState = meta.State
+					cloned = true
+					newLastPending = meta.Last.Seq
+					newAnchor = meta.Last
+				}
+			}
+			if !cloned {
 				if readOnly {
 					entry.mu.Lock()
 					if entry.state == cachedState && eventHead > entry.lastEventHead {
@@ -335,19 +364,19 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 				}
 				return cachedState, nil
 			}
-			meta.State = pruneTerminalDoneWorks(r, meta.State, true)
+			nextState = pruneTerminalDoneWorks(r, nextState, false)
 			if readOnly {
 				entry.mu.Lock()
 				if entry.state == cachedState || eventHead > entry.lastEventHead {
-					entry.state = meta.State
+					entry.state = nextState
 					entry.active = active
 					entry.lastEventHead = eventHead
-					entry.lastPending = meta.Last.Seq
-					entry.anchor = meta.Last
+					entry.lastPending = newLastPending
+					entry.anchor = newAnchor
 				}
 				entry.mu.Unlock()
 			}
-			return meta.State, nil
+			return nextState, nil
 		}
 		replaced = true
 	}

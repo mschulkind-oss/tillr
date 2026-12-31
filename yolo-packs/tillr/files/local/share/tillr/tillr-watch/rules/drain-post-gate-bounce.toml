@@ -1,0 +1,33 @@
+# Incident (TILLR-434): Alert when an item passes the inner gate >=2 times
+# without landing (post-gate bounce loop).
+
+[[rule]]
+id = "drain-post-gate-bounce"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["gate.verdict", "land.landing"]
+
+[rule.when]
+group_by = "item_id"
+pattern = "consecutive_count"
+match = 'event.kind == "gate.verdict" and event.result == "pass"'
+reset = 'event.kind == "land.landing" and event.result == "landed"'
+distinct_by = "run_id"
+threshold = 2
+window = "24h"
+
+[rule.guidance]
+summary = "Post-gate bounce: item {{subject}} passed the gate {{count}} consecutive times without landing."
+check = [
+  "Run tillr drain why {{subject}} and inspect gate.verdict / land.landing events to see why passing candidates keep bouncing before landing.",
+]
+do = [
+  "Resolve the post-gate conflict, regenerator failure, or restage loop blocking {{subject}} from landing.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]

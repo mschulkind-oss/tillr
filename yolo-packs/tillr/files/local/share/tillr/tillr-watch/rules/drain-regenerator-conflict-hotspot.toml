@@ -1,0 +1,33 @@
+# Incident (TILLR-434): A conflict on a [[land.regenerators]] derived path
+# indicates workers are hand-editing or staging derived files that only the
+# regenerator should own. Escalate immediately.
+
+[[rule]]
+id = "drain-regenerator-conflict-hotspot"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["land.conflict-path"]
+
+[rule.when]
+group_by = "path"
+pattern = "count_in_window"
+match = 'event.in_regenerator_derived == true'
+distinct_by = "item_id"
+threshold = 1
+window = "2h"
+
+[rule.guidance]
+summary = "Regenerator derived path {{subject}} ({{event.regenerator_id}}) conflicted on item {{event.item_id}}."
+check = [
+  "Check why {{event.item_id}} ({{event.run_id}}) modified or conflicted on derived path {{subject}} owned by regenerator {{event.regenerator_id}}.",
+]
+do = [
+  "Keep derived path {{subject}} out of worker diffs or adjust [[land.regenerators]] ownership.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]
