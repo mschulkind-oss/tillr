@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -267,5 +268,49 @@ func TestCarryReturnedNodeInputsHandlesNonSessionReturnAtLaterNode(t *testing.T)
 	got := paths["render_manifest"]
 	if len(got) != 1 || got[0].Producer != "1_implement_and_render" || got[0].Path != manifestPath {
 		t.Fatalf("paths[render_manifest] = %+v, want [{Producer:1_implement_and_render Path:%s}]", got, manifestPath)
+	}
+}
+
+func TestReadOnlyNodeNoOpRestartsFromNodeZero(t *testing.T) {
+	f, l, _ := judgeRouteFixture(t, "pass")
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), `{"gate":{"argv":["true"]}}`)
+	wf := `{"name":"audible-deliver","version":1,"stages":[{"id":"1_implement_and_render","kind":"agent","seat":"build","access":"write"},{"id":"4_mechanical_gate","kind":"command","command_ref":"gate","access":"read_only"}],"edges":[{"from_node":"1_implement_and_render","to_node":"4_mechanical_gate"}],"exit":{"requires_nodes":["1_implement_and_render","4_mechanical_gate"]}}`
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/audible-deliver@v1.json"), wf)
+	runGit(t, f.root, "add", "config/tillr")
+	runGit(t, f.root, "commit", "-qm", "audible-deliver workflow")
+
+	now := l.cfg.Now()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow='audible-deliver@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'1_implement_and_render','run-item-a-a1-n1','passed')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'4_mechanical_gate','run-item-a-a1-n2','refused')`); err != nil {
+			return err
+		}
+		if err := applyTerminal(tx, run.Record{
+			RunID:      "run-item-a-a1-n2",
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Backend:    "command",
+			State:      run.StateExited,
+			ExitCode:   countPtr(0),
+			StartedAt:  now.Format(time.RFC3339),
+			FinishedAt: now.Format(time.RFC3339),
+		}); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, RefusalKind, "run", "run-item-a-a1-n2", map[string]any{
+			"item_id": "item-a",
+			"step":    RefusalNoOp,
+			"detail":  "no commit",
+		}, now)
+	})
+
+	d := decisionFor(t, l, "item-a").decision
+	if d.Action != ActionDispatch || d.NodeIndex != 0 {
+		t.Fatalf("decision = (%s, node=%d, reason=%q), want dispatch at node 0 (1_implement_and_render), not looping on read_only 4_mechanical_gate", d.Action, d.NodeIndex, d.Reason)
 	}
 }

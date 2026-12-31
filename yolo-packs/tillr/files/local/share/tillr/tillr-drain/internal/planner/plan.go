@@ -2604,7 +2604,9 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			// These returns can retry on a fresh lane, but only on a compatible graph.
 			if !retainedGraph && loadErr == nil && e != nil && e.WorkerSession != nil {
 				s := e.WorkerSession
-				if (verifyBuildReturn(e) || verifyNoVerdictReturn(e) || pieceScopeReturn(e) || readOnlyBoundaryReturn(e) || e.Cause == runhistory.RefusalNoOp) && s.Workflow != nil && s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) {
+				if s.Workflow != nil && s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) &&
+					(verifyBuildReturn(e) || verifyNoVerdictReturn(e) || pieceScopeReturn(e) || readOnlyBoundaryReturn(e) ||
+						(e.Cause == runhistory.RefusalNoOp && s.Workflow.Stages[s.NodeIndex].Access == "write")) {
 					adoptReturn(s.Workflow, s.NodeIndex)
 				}
 				if !retainedGraph && gateBuildReturn(e) {
