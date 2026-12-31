@@ -3438,8 +3438,12 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		// offered. Its first node is staged fresh, like node 0: it continues no lane state,
 		// so the lane is not required to sit at this attempt's node start.
 		if decision.Action == ActionRetry && len(decision.ReusedNodes) > 0 && decision.NodeBaseSHA != "" && spec.KeptHeadSHA == "" && decision.NodeBaseSHA != baseSHA {
+			keptItemBase := baseSHA
+			if mb, err := l.git(ctx, l.cfg.Root, "merge-base", baseSHA, decision.NodeBaseSHA); err == nil && strings.TrimSpace(mb) != "" {
+				keptItemBase = strings.TrimSpace(mb)
+			}
 			spec.KeptHeadSHA = decision.NodeBaseSHA
-			spec.KeptItemBaseSHA = baseSHA
+			spec.KeptItemBaseSHA = keptItemBase
 		}
 		freshRetry := len(decision.ReusedNodes) > 0 && !decision.WorkflowRestart && decision.ConflictID == ""
 		resumeCommitted := false

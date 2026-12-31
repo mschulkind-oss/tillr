@@ -31,7 +31,7 @@ func MarkCacheDir(dir string) {
 
 func writeMarker(dir, name, content string) {
 	dir = strings.TrimSpace(dir)
-	if dir == "" {
+	if dir == "" || isInsideGitWorktree(dir) {
 		return
 	}
 	path := filepath.Join(dir, name)
@@ -46,4 +46,24 @@ func writeMarker(dir, name, content string) {
 		_, _ = f.WriteString(content)
 	}
 	_ = f.Close()
+}
+
+// isInsideGitWorktree reports whether dir is inside a git checkout/worktree
+// (not under an ephemeral .tillr, .yolo, .pool-lanes, or .caches parent root).
+func isInsideGitWorktree(dir string) bool {
+	cur := filepath.Clean(dir)
+	for {
+		switch filepath.Base(cur) {
+		case ".tillr", ".yolo", ".pool-lanes", ".caches":
+			return false
+		}
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		cur = parent
+	}
 }

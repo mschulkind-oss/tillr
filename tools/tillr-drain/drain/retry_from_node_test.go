@@ -270,3 +270,101 @@ func TestNodeInputPathsResolvesMultiHopNodeReusedChain(t *testing.T) {
 		t.Fatalf("got paths = %+v, want single input from 1_implement_and_render at %q", got, manifestPath)
 	}
 }
+
+func TestRetryFromNodeRoutesCommandStageAndUsesMergeBaseItemBase(t *testing.T) {
+	f, l, steps := judgeRouteFixture(t, "pass")
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), `{"check":{"argv":["true"]}}`)
+	wf := `{"name":"eval-cmd","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write","outputs":{"manifest":"json"}},{"id":"gate","kind":"command","command_ref":"check","access":"read_only","inputs":{"manifest":"json"}}],"edges":[{"from_node":"work","from_output":"manifest","to_node":"gate","to_input":"manifest"}],"exit":{"requires_nodes":["work","gate"]}}`
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/eval-cmd@v1.json"), wf)
+	runGit(t, f.root, "add", "config/tillr")
+	runGit(t, f.root, "commit", "-qm", "eval cmd workflow")
+
+	itemBaseSHA := runGit(t, f.root, "rev-parse", "HEAD")
+
+	// Create an upstream write commit on the lane branch ahead of itemBaseSHA.
+	laneWT := filepath.Join(l.cfg.LaneRoot, "lane-1", WorktreeDir)
+	laneBranch := LaneBranch(l.cfg.LaneRoot, "lane-1")
+	runGit(t, laneWT, "checkout", "--force", "-B", laneBranch, itemBaseSHA)
+	writeForkFile(t, filepath.Join(laneWT, "deliverable.txt"), "upstream work\n")
+	runGit(t, laneWT, "add", "deliverable.txt")
+	runGit(t, laneWT, "commit", "-qm", "upstream write deliverable")
+	upstreamCommit := runGit(t, laneWT, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", "refs/tillr/runs/run-item-a-a1-n1", upstreamCommit)
+
+	// Advance trunk past itemBaseSHA so trunk is not an ancestor of upstreamCommit.
+	writeForkFile(t, filepath.Join(f.root, "trunk-advance.txt"), "newer trunk\n")
+	runGit(t, f.root, "add", "trunk-advance.txt")
+	runGit(t, f.root, "commit", "-qm", "advance trunk")
+
+	now := time.Date(2026, 12, 30, 19, 10, 0, 0, time.UTC)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow='eval-cmd@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'work','run-item-a-a1-n1','passed')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'gate','run-item-a-a1-n2','failed')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-a',1,'work','run-item-a-a1-n1','manifest','json','sha-m','/tmp/m.json')`); err != nil {
+			return err
+		}
+		rec := run.Record{
+			RunID:      "run-item-a-a1-n2",
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Backend:    "command",
+			State:      run.StateExited,
+			ExitCode:   countPtr(1),
+			StartedAt:  now.Format(time.RFC3339),
+			FinishedAt: now.Format(time.RFC3339),
+		}
+		return applyTerminal(tx, rec)
+	})
+
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
+			StorePath: f.storePath, Root: f.root, ItemID: "item-a", RunID: "run-item-a-a1-n2",
+			By: "operator", Why: "resume at command gate", At: now.Add(time.Second), FromNode: "gate",
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("AuthorizeRetry --from-node failed: %v", err)
+	}
+
+	d := decisionFor(t, l, "item-a").decision
+	if d.RunRequest == nil || d.RunRequest.Backend != "command" {
+		t.Fatalf("RunRequest.Backend = %v, want \"command\"", d.RunRequest)
+	}
+	if d.NodeIndex != 1 {
+		t.Fatalf("NodeIndex = %d, want 1", d.NodeIndex)
+	}
+
+	var recordedBase, recordedItemBase string
+	l.cfg.Steps = captureGateStageSteps{
+		judgeRouteSteps: steps,
+		onGateRun: func(req run.Request) {
+			if raw, err := os.ReadFile(filepath.Join(RunDir(f.root, req.RunID), BaseSHAFile)); err == nil {
+				recordedBase = strings.TrimSpace(string(raw))
+			}
+			if raw, err := os.ReadFile(filepath.Join(RunDir(f.root, req.RunID), ItemBaseSHAFile)); err == nil {
+				recordedItemBase = strings.TrimSpace(string(raw))
+			}
+		},
+	}
+
+	graphPass(t, l, &LoopResult{})
+
+	if recordedBase != upstreamCommit {
+		t.Fatalf("recorded BaseSHAFile = %q, want %q", recordedBase, upstreamCommit)
+	}
+	if recordedItemBase != itemBaseSHA {
+		t.Fatalf("recorded ItemBaseSHAFile = %q, want merge-base %q (not advanced trunk)", recordedItemBase, itemBaseSHA)
+	}
+}

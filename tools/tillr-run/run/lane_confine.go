@@ -179,10 +179,12 @@ func laneMountOps(c LaneConfinement) []MountOp {
 			}
 			seen[dir] = true
 			_ = os.MkdirAll(dir, 0o755)
-			if i == 0 {
-				ephemeraltag.MarkCacheDir(dir)
-			} else {
-				ephemeraltag.MarkNoBackup(dir)
+			if targetCanon == "" || (dir != targetCanon && !isUnder(dir, targetCanon)) {
+				if i == 0 {
+					ephemeraltag.MarkCacheDir(dir)
+				} else {
+					ephemeraltag.MarkNoBackup(dir)
+				}
 			}
 			mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: false})
 		}

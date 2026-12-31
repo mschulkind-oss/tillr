@@ -2791,6 +2791,23 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					w = rw
 				}
 			}
+			var retryFromNode *runhistory.RetryFromNodePayload
+			if w != nil && loadErr == nil {
+				if r := p.retryFor(item.ItemID); r != nil {
+					if fn, ok := p.RetryFromNodes[item.ItemID][r.retryID]; ok && fn.FromNode != "" {
+						for idx, st := range w.Stages {
+							if st.ID == fn.FromNode {
+								resumeNode = idx
+								reused = append([]string(nil), fn.ReusedNodes...)
+								reusedFrom = fn.SourceAttempt
+								fnCopy := fn
+								retryFromNode = &fnCopy
+								break
+							}
+						}
+					}
+				}
+			}
 			if w != nil {
 				if loadErr == nil {
 					if pilotFresh && rung.Next == "tricky" {
@@ -2928,21 +2945,9 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				if decision.BlockConflict == nil && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil && !decision.BreakerTriage {
 					decision.SelectedWorkflow, decision.WorkflowSource = selected, source
 				}
-				if decision.Action == drainmodel.ActionRetry && decision.BlockConflict == nil && w != nil {
-					if r := p.retryFor(item.ItemID); r != nil {
-						if fn, ok := p.RetryFromNodes[item.ItemID][r.retryID]; ok && fn.FromNode != "" {
-							for idx, st := range w.Stages {
-								if st.ID == fn.FromNode {
-									resumeNode = idx
-									reused = append([]string(nil), fn.ReusedNodes...)
-									reusedFrom = fn.SourceAttempt
-									if fn.HeadSHA != "" && decision.NodeBaseSHA == "" {
-										decision.NodeBaseSHA = fn.HeadSHA
-									}
-									break
-								}
-							}
-						}
+				if decision.Action == drainmodel.ActionRetry && decision.BlockConflict == nil && w != nil && retryFromNode != nil {
+					if retryFromNode.HeadSHA != "" && decision.NodeBaseSHA == "" {
+						decision.NodeBaseSHA = retryFromNode.HeadSHA
 					}
 				}
 				if len(reused) > 0 && (decision.Action == drainmodel.ActionRetry || (decision.ConflictID != "" && decision.Action == drainmodel.ActionDispatch)) {
