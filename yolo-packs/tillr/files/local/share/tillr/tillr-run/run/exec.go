@@ -1173,7 +1173,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	logFile.Close()
 	// The adapter's last line can arrive after the final sample; read it now.
 	monitor.observeFault()
-	if obsErr := monitor.observe(); obsErr != nil {
+	if obsErr := monitor.observeFinal(finishedAt); obsErr != nil {
 		if appendErr := workerRecords.append(writeCtx, "run.observation-error", map[string]string{
 			"run_id":  req.RunID,
 			"item_id": req.ItemID,
@@ -1335,13 +1335,16 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		payload.State = StateExited
 		payload.ExitCode = &code
 	}
-	if monitor.providerError != "" && !monitor.parked && payload.State == StateExited &&
-		(payload.EndCause == EndNormalExit || payload.EndCause == EndSettledIdle) {
-		// The provider refused the last model request: whatever the adapter's exit, the
-		// run has no answer, and the message says why.
+	// A terminal assistant error must override even a special ending that would return 0.
+	terminalErrorWithZeroExit := monitor.terminalAssistantError && payload.ExitCode != nil && *payload.ExitCode == 0
+	if monitor.providerError != "" && (monitor.terminalAssistantError || !monitor.parked) && payload.State == StateExited &&
+		(payload.EndCause == EndNormalExit || payload.EndCause == EndSettledIdle || terminalErrorWithZeroExit) {
+		// The provider refused the last model request: the run has no answer, and the
+		// message says why.
 		payload.EndCause = EndProviderError
 		payload.ProviderError = monitor.providerError
 		payload.SettledAt, payload.HarnessEndedAt = "", ""
+		payload.RepeatingCall = nil
 		if payload.ExitCode == nil || *payload.ExitCode == 0 {
 			code := 1
 			payload.ExitCode = &code

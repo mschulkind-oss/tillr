@@ -60,10 +60,10 @@ type settledMonitor struct {
 	repeating *RepeatingCall
 	// loopRecovery summarizes any in-run loop recoveries pi performed.
 	loopRecovery *LoopRecovery
-	// providerError is the provider's message when this execution's last assistant turn
-	// ended with stopReason "error"; a later assistant turn that did not clears it.
-	// parked says a landing-call offer was staged, which is an ending of its own.
-	providerError    string
+	// providerError can also come from a retry failure without an assistant turn.
+	providerError          string
+	terminalAssistantError bool
+	// parked says a landing-call offer was staged; it cannot mask a terminal assistant error.
 	parked           bool
 	deferredDelivery bool
 	// fault is the adapter's own fault record, read from the run's scratch directory.
@@ -136,6 +136,14 @@ func (m *settledMonitor) observe() error {
 }
 
 func (m *settledMonitor) observeAt(observedAt time.Time) error {
+	return m.observeStream(observedAt, false)
+}
+
+func (m *settledMonitor) observeFinal(observedAt time.Time) error {
+	return m.observeStream(observedAt, true)
+}
+
+func (m *settledMonitor) observeStream(observedAt time.Time, final bool) error {
 	f, err := os.Open(m.log)
 	if err != nil {
 		return err
@@ -162,6 +170,10 @@ func (m *settledMonitor) observeAt(observedAt time.Time) error {
 		m.observeBufferedLiveness()
 	}
 	m.partial = append(m.partial, b...)
+	// At process exit the last JSON event may be complete without a newline.
+	if final && len(m.partial) > 0 && m.partial[len(m.partial)-1] != '\n' {
+		m.partial = append(m.partial, '\n')
+	}
 	for {
 		idx := bytes.IndexByte(m.partial, '\n')
 		if idx < 0 {
@@ -420,13 +432,14 @@ type providerTurn struct {
 	ErrorMessage string `json:"errorMessage"`
 }
 
-// noteTurn follows the latest assistant turn: one that ended in error holds the
-// provider's message, and a later one that did not clears it.
+// noteTurn follows completed assistant turns. A snapshot without a stop reason
+// is not evidence that the assistant recovered from a provider error.
 func (m *settledMonitor) noteTurn(t providerTurn) {
-	if t.Role != "assistant" {
+	if t.Role != "assistant" || t.StopReason == "" {
 		return
 	}
-	if t.StopReason == "error" {
+	m.terminalAssistantError = t.StopReason == "error"
+	if m.terminalAssistantError {
 		m.providerError = providerMessage(t.ErrorMessage, m.providerError)
 		return
 	}

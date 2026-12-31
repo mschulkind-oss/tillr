@@ -32,6 +32,14 @@ func validatePiProbe(streamText string) error {
 	}
 	var lastAssistant map[string]any
 	sawCompletion := false
+	noteAssistant := func(msg map[string]any) {
+		if role, _ := asString(msg["role"]); role == "assistant" {
+			sawCompletion = true
+			if stop, _ := asString(msg["stopReason"]); stop != "" {
+				lastAssistant = msg
+			}
+		}
+	}
 	for _, rec := range records {
 		kind, _ := asString(rec["type"])
 		switch kind {
@@ -41,23 +49,19 @@ func validatePiProbe(streamText string) error {
 				msg = "pi stream reported an error"
 			}
 			return fmt.Errorf("pi probe error: %s", msg)
-		case "message_end", "turn_end":
-			if msg := asMap(rec["message"]); msg != nil {
-				if role, _ := asString(msg["role"]); role == "assistant" {
-					lastAssistant = msg
-				}
-			}
+		case "message", "message_end", "turn_end":
+			noteAssistant(asMap(rec["message"]))
 			if kind == "turn_end" {
 				sawCompletion = true
 			}
 		case "agent_end":
 			sawCompletion = true
 			if msgs, ok := rec["messages"].([]any); ok {
-				for _, raw := range msgs {
-					if m := asMap(raw); m != nil {
-						if role, _ := asString(m["role"]); role == "assistant" {
-							lastAssistant = m
-						}
+				for i := len(msgs) - 1; i >= 0; i-- {
+					msg := asMap(msgs[i])
+					if role, _ := asString(msg["role"]); role == "assistant" {
+						noteAssistant(msg)
+						break
 					}
 				}
 			}
@@ -71,7 +75,6 @@ func validatePiProbe(streamText string) error {
 			}
 			return fmt.Errorf("pi probe error: %s", msg)
 		}
-		sawCompletion = true
 	}
 	if !sawCompletion {
 		return fmt.Errorf("pi probe produced no completion event")

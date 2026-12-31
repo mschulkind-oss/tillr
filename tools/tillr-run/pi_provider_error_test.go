@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ with open(os.environ["FAKE_STREAM"], "rb") as f:
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 `
 
-const providerRefusal = "github-copilot API error (400): {\"error\":{\"message\":\"bad\",\"code\":\"invalid_request_body\"}}"
+const providerRefusal = "github-copilot API error (400): {\"error\":{\"message\":\"This model is compatible only with 24h extended prompt caching\",\"code\":\"invalid_request_body\"}}"
 
 func assistantTurn(kind, stop, errText, text string) string {
 	msg := map[string]any{"role": "assistant", "stopReason": stop, "content": []any{}, "usage": map[string]any{"totalTokens": 0}}
@@ -37,8 +38,8 @@ func assistantTurn(kind, stop, errText, text string) string {
 	return string(b) + "\n"
 }
 
-// runFakePi runs the real pi adapter against a fake pi that replays stream and exits 0.
-func runFakePi(t *testing.T, stream string) (runner.Record, int) {
+// runFakePi runs the real Pi adapter against a fake Pi that replays the stream.
+func runFakePi(t *testing.T, stream string, processExit int) (runner.Record, int) {
 	t.Helper()
 	dir := scratch(t, "pi-provider-error")
 	root := filepath.Join(dir, "lanes")
@@ -71,6 +72,7 @@ func runFakePi(t *testing.T, stream string) (runner.Record, int) {
 	ensureTillrRunBin(t)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_STREAM", streamPath)
+	t.Setenv("FAKE_EXIT", strconv.Itoa(processExit))
 	t.Setenv("TILLR_RESUME_PROMPT_FILE", "")
 	t.Setenv("TILLR_SESSION_MODE", "new")
 	t.Setenv("TILLR_TRACE_DIR", filepath.Join(dir, "trace"))
@@ -108,8 +110,9 @@ func runFakePi(t *testing.T, stream string) (runner.Record, int) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if status.EndCause != rec.EndCause || status.ProviderError != rec.ProviderError {
-		t.Fatalf("status %q/%q differs from the terminal record %q/%q", status.EndCause, status.ProviderError, rec.EndCause, rec.ProviderError)
+	if status.EndCause != rec.EndCause || status.ProviderError != rec.ProviderError ||
+		status.ExitCode == nil || rec.ExitCode == nil || *status.ExitCode != *rec.ExitCode {
+		t.Fatalf("status classification differs from terminal record: status %+v, terminal %+v", status, rec)
 	}
 	code := -1
 	if rec.ExitCode != nil {
@@ -118,29 +121,30 @@ func runFakePi(t *testing.T, stream string) (runner.Record, int) {
 	return rec, code
 }
 
-// A provider that refuses every request leaves a last assistant turn that ended in error,
-// and pi still exits 0. That is a failed run naming the provider's message, never an
-// exit-0 run with an unreadable report.
-func TestPiLastTurnProviderErrorIsAFailedRun(t *testing.T) {
-	stream := `{"type":"agent_start"}` + "\n" +
-		assistantTurn("message_end", "error", providerRefusal, "") +
-		assistantTurn("turn_end", "error", providerRefusal, "") +
-		`{"type":"agent_end","messages":[` + strings.TrimSuffix(strings.TrimPrefix(assistantTurn("x", "error", providerRefusal, ""), `{"type":"x","message":`), "}\n") + `]}` + "\n"
-	rec, code := runFakePi(t, stream)
-	if rec.EndCause != runner.EndProviderError || rec.ProviderError != providerRefusal || code != 1 {
-		t.Fatalf("record = %s/%q/exit %d, want provider-error/%q/exit 1", rec.EndCause, rec.ProviderError, code, providerRefusal)
-	}
-}
-
-// An error that a later assistant turn in the same segment recovered from is no failure.
-func TestPiRecoveredProviderErrorIsAnOrdinaryExit(t *testing.T) {
-	stream := `{"type":"agent_start"}` + "\n" +
-		assistantTurn("message_end", "error", providerRefusal, "") +
-		assistantTurn("message_end", "stop", "", "All done.\n\nRESULT: done") +
-		assistantTurn("turn_end", "stop", "", "All done.\n\nRESULT: done")
-	rec, code := runFakePi(t, stream)
-	if rec.EndCause != runner.EndNormalExit || rec.ProviderError != "" || code != 0 {
-		t.Fatalf("record = %s/%q/exit %d, want normal-exit/none/exit 0", rec.EndCause, rec.ProviderError, code)
+func TestPiTerminalAssistantExit(t *testing.T) {
+	errorTurn := assistantTurn("message_end", "error", providerRefusal, "")
+	stopTurn := assistantTurn("message_end", "stop", "", "All done.\n\nRESULT: done")
+	terminalError := `{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":` + strconv.Quote(providerRefusal) + `}]}`
+	for _, tc := range []struct {
+		name, stream, wantCause, wantProviderError string
+		processExit, wantExit                      int
+	}{
+		{"provider refusal", errorTurn + terminalError + "\n", runner.EndProviderError, providerRefusal, 0, 1},
+		{"provider refusal at EOF", terminalError, runner.EndProviderError, providerRefusal, 0, 1},
+		{"provider refusal after parked event", "{\"type\":\"parked\"}\n" + errorTurn, runner.EndProviderError, providerRefusal, 0, 1},
+		{"provider refusal with loop marker", `{"type":"loop_detected","shape":"no-tool"}` + "\n" + errorTurn, runner.EndProviderError, providerRefusal, 0, 1},
+		{"assistant snapshot without a stop reason", errorTurn + `{"type":"agent_end","messages":[{"role":"assistant"}]}` + "\n", runner.EndProviderError, providerRefusal, 0, 1},
+		{"ordinary stop", stopTurn, runner.EndNormalExit, "", 0, 0},
+		{"recovered provider refusal", errorTurn + stopTurn, runner.EndNormalExit, "", 0, 0},
+		{"thrown error", "{\"type\":\"error\",\"message\":\"harness failed\"}\n", runner.EndNormalExit, "", 2, 2},
+		{"provider refusal with nonzero exit", errorTurn, runner.EndProviderError, providerRefusal, 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, code := runFakePi(t, "{\"type\":\"agent_start\"}\n"+tc.stream, tc.processExit)
+			if rec.State != runner.StateExited || rec.EndCause != tc.wantCause || rec.ProviderError != tc.wantProviderError || code != tc.wantExit {
+				t.Fatalf("record = %s/%s/%q/exit %d, want exited/%s/%q/exit %d", rec.State, rec.EndCause, rec.ProviderError, code, tc.wantCause, tc.wantProviderError, tc.wantExit)
+			}
+		})
 	}
 }
 
@@ -148,7 +152,7 @@ func TestPiRecoveredProviderErrorIsAnOrdinaryExit(t *testing.T) {
 func TestPiAutoRetryGiveUpIsAProviderError(t *testing.T) {
 	stream := `{"type":"agent_start"}` + "\n" +
 		`{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"503 overloaded"}` + "\n"
-	rec, code := runFakePi(t, stream)
+	rec, code := runFakePi(t, stream, 0)
 	if rec.EndCause != runner.EndProviderError || rec.ProviderError != "503 overloaded" || code != 1 {
 		t.Fatalf("record = %s/%q/exit %d, want provider-error/503 overloaded/exit 1", rec.EndCause, rec.ProviderError, code)
 	}

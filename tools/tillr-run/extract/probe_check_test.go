@@ -29,6 +29,12 @@ func TestValidateProbeOutput(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "pi message error survives incomplete final snapshot",
+			backend: "pi",
+			stream:  `{"type":"message","message":{"role":"assistant","stopReason":"error","errorMessage":"auth failed"}}` + "\n" + `{"type":"agent_end","messages":[{"role":"assistant"}]}`,
+			wantErr: true,
+		},
+		{
 			name:    "claude valid",
 			backend: "claude",
 			stream:  `{"type":"system","subtype":"init"}` + "\n" + `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`,

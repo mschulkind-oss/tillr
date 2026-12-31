@@ -46,7 +46,7 @@ if [ "$sessionless" -eq 0 ]; then
   printf '{"type":"session","id":"probe-session"}\n{"type":"message","message":{"role":"assistant","usage":{"input":3,"output":1,"totalTokens":4}}}\n' > "$PROBE_SESSION_FILE"
 fi
 if [ "$PROBE_FAIL" = "1" ]; then
-  printf '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":"provider down"}]}\n'
+  printf '%s\n' "$PROBE_ERROR_EVENT"
   exit 0
 fi
 printf '{"type":"turn_end","message":{"role":"assistant","stopReason":"stop"}}\n'
@@ -68,6 +68,7 @@ printf '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}
 				"PROBE_ARGV="+argvFile,
 				"PROBE_SESSION_FILE="+sessionFile,
 				"PROBE_FAIL="+failMode,
+				"PROBE_ERROR_EVENT="+assistantTurn("message_end", "error", providerRefusal, ""),
 			)
 			out, err := cmd.CombinedOutput()
 			return string(out), err
@@ -101,8 +102,8 @@ printf '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}
 		if strings.Contains(argvText, "steering-timer.ts") {
 			t.Fatalf("run-pi --probe should exclude steering-timer.ts:\n%s", argvText)
 		}
-		if out, err := runPi("1"); err == nil {
-			t.Fatalf("run-pi --probe accepted zero-exit error envelope:\n%s", out)
+		if out, err := runPi("1"); err == nil || !strings.Contains(out, "pi probe error: "+providerRefusal) {
+			t.Fatalf("run-pi --probe did not reject zero-exit provider error with its diagnostic: %v\n%s", err, out)
 		}
 	})
 
