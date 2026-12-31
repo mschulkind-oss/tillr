@@ -745,3 +745,53 @@ func TestCommandRetryPreflightAllowsAcknowledgeAndSkipsStaleEpisode(t *testing.T
 		return nil
 	})
 }
+
+func TestAuthorizeRetryAcceptsBreakerFaultRunOverEarlierWorkerRun(t *testing.T) {
+	f, l, _ := judgeRouteFixture(t, "pass")
+	now := l.cfg.Now()
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, run.Record{
+			RunID:      "run-item-a-a6-n2",
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Backend:    "command",
+			State:      run.StateExited,
+			ExitCode:   countPtr(1),
+			StartedAt:  now.Format(time.RFC3339),
+			FinishedAt: now.Format(time.RFC3339),
+		}); err != nil {
+			return err
+		}
+		if err := applyTerminal(tx, run.Record{
+			RunID:      "run-item-a-a7",
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Backend:    "fixture",
+			Seat:       "mechanic",
+			Node:       "breaker-triage",
+			State:      run.StateExited,
+			ExitCode:   countPtr(0),
+			StartedAt:  now.Add(time.Second).Format(time.RFC3339),
+			FinishedAt: now.Add(time.Second).Format(time.RFC3339),
+		}); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, itemFaultKind, "item", "item-a", ItemFault{
+			ItemID: "item-a", RunID: "run-item-a-a7", LaneID: "lane-1", Reason: ReasonRetryCircuitBreaker,
+		}, now.Add(time.Second))
+	})
+	if err := l.reconcileRecoveryEpisodes(t.Context(), now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := AuthorizeRetry(t.Context(), tx, RetryRequest{
+			Root: f.root, ItemID: "item-a", RunID: "run-item-a-a7",
+			By: "owner", Why: "fixed on trunk", RaiseTokenCeiling: 30000000, At: now.Add(2 * time.Second),
+		}); err != nil {
+			t.Fatalf("AuthorizeRetry on breaker fault run-item-a-a7 failed: %v", err)
+		}
+		return nil
+	})
+}

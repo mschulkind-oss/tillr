@@ -498,10 +498,7 @@ runLoaded:
 	).Scan(&latest); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Retry{}, readFailure(err)
 	}
-	if breakerHeld && latest != req.RunID {
-		return Retry{}, Usagef("run %q is not the current refused worker run for %q (latest: %q); reconcile the breaker before retrying", req.RunID, req.ItemID, latest)
-	}
-	if latest != "" && latest != req.RunID {
+	if !breakerHeld && latest != "" && latest != req.RunID {
 		return Retry{}, Usagef("run %q is not item %q's latest finished run, and a build retry supersedes the latest: %s", req.RunID, req.ItemID, latestRunCommand(tx.Reader(), req.ItemID))
 	}
 	if exitCode.Valid {
