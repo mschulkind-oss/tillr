@@ -262,6 +262,9 @@ func startNode(tx *store.Tx, d Decision) error {
 			if _, err := tx.Exec(`DELETE FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`, d.ItemID, d.Attempt, stage.ID); err != nil {
 				return err
 			}
+			if _, err := tx.Exec(`DELETE FROM node_artifacts WHERE item_id=? AND attempt=? AND node_id=?`, d.ItemID, d.Attempt, stage.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -162,6 +162,29 @@ func ReSettleNode(ctx context.Context, req ReSettleRequest) (ReSettleResult, err
 				return err
 			}
 			if stored != a || storedRunID != req.RunID {
+				if drainmodel.IsResumedRunID(req.RunID) && storedRunID != req.RunID {
+					if _, err := tx.Exec(
+						`UPDATE node_artifacts SET run_id=?, type=?, sha256=?, location=? WHERE item_id=? AND attempt=? AND node_id=? AND name=?`,
+						req.RunID, a.Type, a.SHA256, a.Location, itemID, attempt, nodeID, a.Name,
+					); err != nil {
+						return err
+					}
+					newlyInserted++
+					ev := nodeOutputAccepted{
+						ItemID:   itemID,
+						Attempt:  attempt,
+						NodeID:   nodeID,
+						RunID:    req.RunID,
+						Name:     a.Name,
+						Type:     a.Type,
+						SHA256:   a.SHA256,
+						Location: a.Location,
+					}
+					if err := appendEffectOn(tx, nodeOutputAcceptedKind, "item", itemID, ev, at.UTC()); err != nil {
+						return err
+					}
+					continue
+				}
 				return fmt.Errorf("node artifact %s.%s already recorded with different contents or run (%s)", nodeID, a.Name, storedRunID)
 			}
 			rows, err := execRes.RowsAffected()
