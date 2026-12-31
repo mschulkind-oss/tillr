@@ -110,8 +110,10 @@ the benchmark. The executable digests do not pin environment overrides.
 Run seats default to 180 seconds for design, 180 seconds for build and tricky,
 and 90 seconds for spike. Override the caps with positive integer seconds in
 `TILLR_BENCH_DESIGN_TIMEOUT_SEC`, `TILLR_BENCH_BUILD_TIMEOUT_SEC`, and
-`TILLR_BENCH_SPIKE_TIMEOUT_SEC`, respectively. The run deadline can still cut
-any seat shorter.
+`TILLR_BENCH_SPIKE_TIMEOUT_SEC`, respectively. Each proof command defaults to
+180 seconds; override it with positive integer seconds in
+`TILLR_BENCH_PROOF_TIMEOUT_SEC`. The run deadline can still cut seats and proofs
+shorter.
 
 Set `TILLR_BENCH_ARCHIVE_DIR` to a fresh directory outside the replay worktrees
 to keep raw Pi sessions, prompts, answers, process logs, seat timing and exit

@@ -159,7 +159,7 @@ func TestClosedLoopRunnerRetainsTimedOutSeatEvidence(t *testing.T) {
 			}
 			mustGit("add", "value")
 			mustGit("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base")
-			a := ClosedLoopAdapter{Pi: testPi(t, `if [ "$tools" != 'read' ]; then echo pass >value; fi
+			a := ClosedLoopAdapter{Pi: testPi(t, `if [ "$tools" = 'read,bash,edit,write' ]; then echo pass >value; fi
 cat > "$session/run.jsonl" <<'END'
 `+piUsage+`
 {"type":"message"
@@ -312,6 +312,101 @@ func TestClosedLoopAdapterSeatCapsFromEnv(t *testing.T) {
 		if _, err := ClosedLoopAdapterFromEnv(); err == nil || !strings.Contains(err.Error(), "TILLR_BENCH_SPIKE_TIMEOUT_SEC") {
 			t.Errorf("invalid spike cap %q: %v", bad, err)
 		}
+	}
+}
+
+func TestClosedLoopAdapterProofCapFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        time.Duration
+	}{
+		{"default", "", 180 * time.Second},
+		{"override", "25", 25 * time.Second},
+		{"zero", "0", 0},
+		{"negative", "-1", 0},
+		{"fractional", "1.5", 0},
+		{"overflow", "9223372037", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TILLR_BENCH_PROOF_TIMEOUT_SEC", tc.value)
+			a, err := ClosedLoopAdapterFromEnv()
+			if tc.want == 0 {
+				if err == nil || !strings.Contains(err.Error(), "TILLR_BENCH_PROOF_TIMEOUT_SEC") {
+					t.Fatalf("invalid proof cap %q: %v", tc.value, err)
+				}
+				return
+			}
+			if got := a.proofCap(); err != nil || got != tc.want {
+				t.Fatalf("proof cap = %s, %v; want %s", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestClosedLoopRunnerReadOnlySeats(t *testing.T) {
+	for _, tc := range []struct {
+		name, comparison, checkpoint string
+		steps                        []string
+	}{
+		{"spikes", "spikes", "", []string{"01-spike"}},
+		{"forced-split checkpoint", "", "forced-split", []string{"01-design"}},
+		{"spike checkpoint", "", "spike", []string{"01-spike", "02-design"}},
+		{"restricted designer", "designer-tool-limits", "", []string{"01-design"}},
+		{"ladder escalation", "rung-ladder", "", []string{"04-design"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if _, err := git(t.Context(), dir, nil, nil, "init", "-q"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := git(t.Context(), dir, nil, nil, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base", "--allow-empty"); err != nil {
+				t.Fatal(err)
+			}
+			a := ClosedLoopAdapter{Pi: testPi(t, `printf '%s\n' "$tools"
+case "$(cat)" in
+ *'Inspect probable fix'*)
+ cat > "$session/run.jsonl" <<'END'
+`+piUsage+`
+{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"action\":\"split\",\"summary\":\"Preserve existing behavior\",\"slice\":\"Fix only the sentinel\"}"}]}}
+END
+ ;;
+ *)
+ cat > "$session/run.jsonl" <<'END'
+`+piUsage+`
+{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"action\":\"done\",\"summary\":\"Done\"}"}]}}
+END
+ ;;
+esac
+`), ProofCmd: []string{"true"}, archiveDir: t.TempDir()}
+			in := ClosedLoopRunInput{RunID: "run-1", Root: ReplayRoot{Worktree: dir}, Model: "test/model", Limits: ClosedLoopLimits{TimeoutMS: 10000, MaxAttempts: 3, MaxTokens: 200}, Task: ClosedLoopTask{Fence: "value"}, Switch: tc.comparison, Enabled: true}
+			if tc.checkpoint != "" {
+				in.Root.Checkpoint = &CheckpointState{Case1Checkpoint: Case1Checkpoint{Kind: tc.checkpoint}}
+			}
+			obs, err := a.run(t.Context(), in)
+			if err != nil || obs.InvalidOutput || obs.SeatTimeout {
+				t.Fatalf("observation = %+v, %v", obs, err)
+			}
+			root := filepath.Join(a.archiveDir, in.RunID)
+			for _, step := range tc.steps {
+				raw, err := os.ReadFile(filepath.Join(root, step, "stdout.jsonl"))
+				if err != nil || string(raw) != "read,grep,find,ls\n" {
+					t.Errorf("%s tools = %q, %v; want read,grep,find,ls", step, raw, err)
+				}
+			}
+			if tc.checkpoint == "spike" {
+				step := filepath.Join(root, "02-design")
+				assertClosedLoopArtifact(t, step, "prompt.txt", "Preserve existing behavior")
+				assertClosedLoopArtifact(t, step, "prompt.txt", "Fix only the sentinel")
+				if !obs.Converged || len(obs.Children) != 1 || obs.Children[0].Proof != "pass" {
+					t.Fatalf("split spike findings did not support convergence: %+v", obs)
+				}
+			}
+			if tc.comparison == "rung-ladder" {
+				for _, step := range []string{"01-build", "02-build", "03-tricky"} {
+					assertClosedLoopArtifact(t, filepath.Join(root, step), "prompt.txt", "Run only targeted tests for your changed functions (never full-package go test ./... or unfiltered ./drain)")
+				}
+			}
+		})
 	}
 }
 

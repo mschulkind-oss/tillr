@@ -260,7 +260,7 @@ type ClosedLoopAdapter struct {
 	Models                       map[string]string
 	ProofCmd                     []string
 	archiveDir, reviewArchiveDir string
-	seatCaps                     map[string]time.Duration
+	timeoutCaps                  map[string]time.Duration
 }
 
 func ClosedLoopAdapterFromEnv() (ClosedLoopAdapter, error) {
@@ -281,15 +281,15 @@ func ClosedLoopAdapterFromEnv() (ClosedLoopAdapter, error) {
 	if a.reviewArchiveDir == "" {
 		a.reviewArchiveDir = a.archiveDir
 	}
-	a.seatCaps = make(map[string]time.Duration)
-	for _, role := range []string{"design", "build", "spike"} {
-		key := "TILLR_BENCH_" + strings.ToUpper(role) + "_TIMEOUT_SEC"
+	a.timeoutCaps = make(map[string]time.Duration)
+	for _, name := range []string{"design", "build", "spike", "proof"} {
+		key := "TILLR_BENCH_" + strings.ToUpper(name) + "_TIMEOUT_SEC"
 		if raw := os.Getenv(key); raw != "" {
 			seconds, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || seconds <= 0 || seconds > math.MaxInt64/int64(time.Second) {
 				return a, fmt.Errorf("%s must be a positive integer number of seconds representable as a duration", key)
 			}
-			a.seatCaps[role] = time.Duration(seconds) * time.Second
+			a.timeoutCaps[name] = time.Duration(seconds) * time.Second
 		}
 	}
 	for _, role := range []string{"cold-fit", "review", "design", "tricky", "spike"} {
@@ -314,11 +314,18 @@ func (a ClosedLoopAdapter) seatCap(role string) time.Duration {
 	if role == "tricky" {
 		role = "build"
 	}
-	if cap := a.seatCaps[role]; cap != 0 {
+	if cap := a.timeoutCaps[role]; cap != 0 {
 		return cap
 	}
 	if role == "spike" {
 		return 90 * time.Second
+	}
+	return 180 * time.Second
+}
+
+func (a ClosedLoopAdapter) proofCap() time.Duration {
+	if cap := a.timeoutCaps["proof"]; cap != 0 {
+		return cap
 	}
 	return 180 * time.Second
 }
@@ -704,6 +711,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 	var tokens int64
 	var cost float64
 	var knownTokens, knownCost, incomplete bool
+	const readOnly = "read,grep,find,ls"
 	writable := "read,bash,edit,write"
 	elapsed := func() int64 { return min(time.Since(start).Milliseconds(), in.Limits.TimeoutMS) }
 	var stepNumber int
@@ -773,7 +781,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 		return action, true, nil
 	}
 	proof := func(dir, archive string) (string, error) {
-		pctx, stop := context.WithTimeout(ctx, 90*time.Second)
+		pctx, stop := context.WithTimeout(ctx, a.proofCap())
 		defer stop()
 		if archive == "" {
 			verdict, _ := closedLoopProof(pctx, dir, proofCmd, in.GoTestJSON)
@@ -786,7 +794,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 			return nil, false, nil
 		}
 		var step string
-		action, launched, err := seat(role, writable, dir, "Implement the scoped task. "+task, &step)
+		action, launched, err := seat(role, writable, dir, "Implement the scoped task. Run only targeted tests for your changed functions (never full-package go test ./... or unfiltered ./drain) so you finish well inside the seat cap. "+task, &step)
 		if err != nil || !launched {
 			return nil, launched, err
 		}
@@ -856,12 +864,15 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 					return err
 				}
 			}
-			action, launched, err := seat("spike", "read", dir, "Inspect probable fix and preservation risks; do not edit. "+hint+" Baseline proof: "+verdict, &step)
+			action, launched, err := seat("spike", readOnly, dir, "Inspect probable fix and preservation risks; do not edit. Return action \"spike\" (or \"split\" with a slice) and concise findings in summary. "+hint+" Baseline proof: "+verdict, &step)
 			if err != nil {
 				return err
 			}
-			if action.Action == "done" || action.Action == "spike" {
+			if action.Action == "spike" || action.Action == "done" || action.Action == "split" {
 				findings = action.Summary
+				if action.Action == "split" && len(action.Slice) > 0 {
+					findings += "\n" + string(action.Slice)
+				}
 			}
 			if measure && launched {
 				if findings == "" && verdict == "pass" {
@@ -885,7 +896,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 				return out, err
 			}
 		case "forced-split":
-			action, _, err := seat("design", "read", where, hint+"Return action split and one actionable child slice, not implementation.", new(string))
+			action, _, err := seat("design", readOnly, where, hint+"Return action split and one actionable child slice, not implementation.", new(string))
 			if err != nil {
 				return out, err
 			}
@@ -914,7 +925,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 				return out, err
 			}
 			if findings != "" {
-				action, launched, err := seat("design", "read", where, hint+"Use the spike findings to specify the next bounded step, not implementation. "+findings, new(string))
+				action, launched, err := seat("design", readOnly, where, hint+"Use the spike findings to specify the next bounded step, not implementation. "+findings, new(string))
 				if err != nil {
 					return out, err
 				}
@@ -942,7 +953,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 		case "designer-tool-limits":
 			tools := writable
 			if in.Enabled {
-				tools = "read"
+				tools = readOnly
 			}
 			action, launched, err := seat("design", tools, where, "Inspect and return a concise implementation plan in summary; do not implement.", new(string))
 			if err != nil {
@@ -981,7 +992,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 			}
 		}
 		if ladder && n == 3 && !out.Converged {
-			action, _, err := seat("design", "read", where, "Build/build/tricky attempts failed; return a single split or spike proposal, not implementation.", new(string))
+			action, _, err := seat("design", readOnly, where, "Build/build/tricky attempts failed; return a single split or spike proposal, not implementation.", new(string))
 			if err != nil {
 				return out, err
 			}
