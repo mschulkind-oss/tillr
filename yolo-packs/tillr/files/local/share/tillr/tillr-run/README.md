@@ -203,6 +203,8 @@ TILLR_LOOP_STORE          When unset on the caller and --store is set: the canon
 TILLR_MAX_TURNS           When max_turns is positive: the integer turn ceiling from the request; otherwise inherited.
 TILLR_MAX_TOKENS          When max_tokens is positive: the integer token ceiling from the request; otherwise inherited.
 TILLR_TRACE_DIR          Only for the triage seat, when run_id is nonempty and the caller left it unset: <repository root>/.tillr/loop/<run_id>, the one writable trace directory inside the triage read-only view, so shell tracing never writes under the read-only work directory; otherwise inherited.
+RUSTC_WRAPPER             When the work directory contains Cargo.toml, RUSTC_WRAPPER is empty or unset, and sccache is on PATH: the resolved sccache path; otherwise inherited.
+SCCACHE_DIR               When the runner sets RUSTC_WRAPPER, SCCACHE_DIR is empty or unset, and the cache directory can be created: <lane root>/.caches/sccache; otherwise inherited.
 GIT_CEILING_DIRECTORIES   Always: the parent directory of the lane root, stopping Git from walking up into an enclosing repository.
 TMPDIR                    When scratch_env is omitted or true: <run scratch>/tmp (with lifeline cleanup); false preserves the caller's value or absence.
 YOLO_DURABLE_DIR          When scratch_env is omitted or true: <lane dir>/scratch/<run_id> (or an existing <lane dir>/durable/<run_id> from before the rename); false preserves the caller's value or absence.

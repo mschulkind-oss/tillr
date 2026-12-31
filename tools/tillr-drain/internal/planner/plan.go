@@ -3255,7 +3255,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 		}
 		if decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry {
 			if err := CheckDecisionSeatFit(policy, decision, item.Allowed); err != nil {
-				decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: "seat-contract: " + err.Error(), From: decision.From, Attempt: decision.Attempt}
+				decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: drainmodel.ReasonSeatContract + ": " + err.Error(), From: decision.From, Attempt: decision.Attempt}
 				identifyDecision(&decision)
 			}
 		}

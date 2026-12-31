@@ -840,7 +840,7 @@ func TestLoopLaneDefaultsFromUserConfigAndExpressEnv(t *testing.T) {
 		}
 		pCode, raw := invoke(t, "policy", "--root", root, "--json")
 		if pCode != 0 {
-			t.Fatalf("policy --json exited %d:\n%s", pCode, raw)
+			t.Fatalf("policy --json exited %d:\n%s\nloop output:\n%s", pCode, raw, out)
 		}
 		var state drain.PolicyState
 		if err := json.Unmarshal(raw, &state); err != nil {

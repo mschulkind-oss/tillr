@@ -78,6 +78,7 @@ const (
 	ReasonBackendClosed             = "backend-closed"
 	ReasonBackendMissing            = "backend-missing"
 	ReasonSeatUnmapped              = "seat-unmapped"
+	ReasonSeatContract              = "seat-contract"
 	ReasonCommandFault              = "command-fault"
 	ReasonReady                     = "ready"
 	ReasonBlocked                   = "blocked"

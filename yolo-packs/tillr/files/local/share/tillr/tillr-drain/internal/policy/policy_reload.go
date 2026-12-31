@@ -434,7 +434,8 @@ func refreshPolicyFile(root, policyRef string, loaded *[]*Policy, now func() tim
 	}
 	mu.Lock()
 	old := *state
-	if (*recorded || old.DiskHash != "") && old.DiskHash == hash && old.Refusal == refusal {
+	// Startup initializes DiskHash before it writes the first policy snapshot.
+	if *recorded && old.DiskHash == hash && old.Refusal == refusal {
 		mu.Unlock()
 		return nil
 	}
