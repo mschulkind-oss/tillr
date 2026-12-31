@@ -1538,6 +1538,7 @@ func loopFace(args []string) int {
 	path := fs.String("store", "", "the store to reap and plan from (default <root>/.tillr/state.db)")
 	maxAgents := fs.Int("max-agents", 2, "machine-local running-agent limit on a fresh start (replaces any saved target; use `tillr-drain scale` to persist it in <root>/.tillr/state.db; express work runs outside the limit)")
 	laneCount := fs.Int("lanes", 2, "alias for --max-agents; lane counts are machine-local, not repository .tillr.toml settings (persist with `tillr-drain scale`)")
+	minLanes := fs.Int("min-lanes", -1, "machine-local AIMD and host-pressure floor for ordinary lanes (-1 uses saved drain_runtime_config or built-in default 1; 0 allows backoff to zero)")
 	worktreeCount := fs.Int("worktree-count", 0, "worktree count bound (deprecated and ignored: worktrees are bounded by the disk budget only)")
 	worktreeDiskBudget := fs.Int64("worktree-disk-budget", 0, "worktree and scratch disk budget in bytes (0 uses .tillr.toml or 4 GiB * running-agent limit)")
 	maxConcurrentTriage := fs.Int("max-concurrent-triage", 2, "maximum concurrent alert triage runs dispatched outside build lanes (max_concurrent_triage)")
@@ -1687,6 +1688,15 @@ func loopFace(args []string) int {
 	agentLimit, explicitLimit, lanesSrc, lanesDetail, err := resolveLaneLimitOptions(explicitSteps, *maxAgents, *laneCount, repositorySettings)
 	if err != nil {
 		return failStartup(err)
+	}
+	if *minLanes < -1 {
+		return failStartup(drain.Usagef("loop needs --min-lanes N (N >= 0)"))
+	}
+	var minLanesPtr *int
+	if explicitSteps["min-lanes"] && *minLanes >= 0 {
+		v := *minLanes
+		minLanesPtr = &v
+		recordOpt("min-lanes", strconv.Itoa(v), sourceOption, "--min-lanes")
 	}
 	expressDefault, expressSet, expressSrc, expressDetail, err := resolveExpressLaneOption(repositorySettings)
 	if err != nil {
@@ -2262,7 +2272,7 @@ func loopFace(args []string) int {
 	restartCfg := restartConfig()
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy, ExpressDefault: expressDefaultPtr,
-		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, HostCPUPSIThreshold: *hostCPUPSIThreshold, HostLoadThrottle: *hostLoadThrottle, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained, ExitOnStalled: *exitOnStalled,
+		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, MinLanes: minLanesPtr, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, HostCPUPSIThreshold: *hostCPUPSIThreshold, HostLoadThrottle: *hostLoadThrottle, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained, ExitOnStalled: *exitOnStalled,
 		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, ResolveLowerPolicy: resolveLowerPolicy, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
 		Steps: steps, Stage: stager, Now: at, Report: os.Stderr, ToolName: *toolName, ScopeLock: scopeLock,
 		Comments: repositorySettings.Comments, WorkflowDefaults: repositorySettings.WorkflowDefaults,

@@ -104,3 +104,17 @@ func loopFaceOutcome(t *testing.T, args []string) (int, string) {
 	}
 	return code, string(res.body)
 }
+
+func TestLoopRejectsNegativeMinLanes(t *testing.T) {
+	code, stderr := loopFaceOutcome(t, []string{
+		"--root", t.TempDir(),
+		"--gate", "gate", "--land", "land", "--verdict", "verdict",
+		"--min-lanes", "-2",
+	})
+	if code != 2 {
+		t.Fatalf("`tillr drain loop --min-lanes -2` exited %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "--min-lanes") {
+		t.Fatalf("expected --min-lanes usage error, got %q", stderr)
+	}
+}

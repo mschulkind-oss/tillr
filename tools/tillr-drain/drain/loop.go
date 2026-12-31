@@ -250,7 +250,10 @@ type LoopConfig struct {
 	// On a fresh LiveScale start (TILLR_RESTART_REQUEST unset), it replaces any saved
 	// ordinary_lanes target in drain_runtime_config rather than being overridden by it.
 	ExplicitLanes *int
-	PostLanding   settings.Settings
+	// MinLanes is the --min-lanes floor explicitly passed on the CLI (or in tests), or nil when omitted.
+	// On a fresh LiveScale start, it persists min_lanes in drain_runtime_config and sets the AIMD / host-pressure floor.
+	MinLanes    *int
+	PostLanding settings.Settings
 	// CheckLoopHooks replaces checker process, reader, sandbox, and backoff seams in tests.
 	CheckLoopHooks checkloop.Hooks
 	// ToolName is the --tool profile the settings were resolved with; a trunk reload
@@ -945,6 +948,9 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	if cfg.ExplicitLanes != nil && *cfg.ExplicitLanes < 0 {
 		return nil, Usagef("the loop needs --max-agents N (N >= 0)")
 	}
+	if cfg.MinLanes != nil && *cfg.MinLanes < 0 {
+		return nil, Usagef("the loop needs --min-lanes N (N >= 0)")
+	}
 	if cfg.LiveScale && cfg.Lanes == nil {
 		cfg.Lanes = []string{}
 	}
@@ -1061,6 +1067,10 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	}
 	l.gateLand.GateSem = gateland.NewGateSemaphore(cfg.MaxConcurrentGates)
 	l.stageLaunch.Ensure()
+	if cfg.MinLanes != nil {
+		floor := *cfg.MinLanes
+		l.scale.minLanes.Store(&floor)
+	}
 	if cfg.PolicyRef != "" {
 		p, raw, hash, err := readPolicyContentAt(cfg.Root, cfg.PolicyRef)
 		if err != nil {

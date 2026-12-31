@@ -258,3 +258,35 @@ func TestHostPressureIgnoresExaminingRunsAndHonorsMinLanes(t *testing.T) {
 		t.Fatalf("min_lanes=0 should allow throttling to 0, got (%v, %q)", ok, reason)
 	}
 }
+
+func TestNewLoopInitializesMinLanesFloorFromConfig(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixture(t)
+	floor := 3
+	l, err := NewLoop(LoopConfig{
+		Root:                f.root,
+		Store:               f.storePath,
+		LaneRoot:            f.laneRoot,
+		Policy:              &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}},
+		Lanes:               []string{"lane-1", "lane-2", "lane-3", "lane-4"},
+		MinLanes:            &floor,
+		HostCPUPSIThreshold: 40.0,
+		HostLoadThrottle:    true,
+		Steps:               &predispatchTestSteps{},
+		Stage:               &predispatchSpyStager{},
+		ReadHostPressure: func() aimd.HostPressure {
+			return aimd.HostPressure{CPUAvg10: 85.0, CPUAvg10Available: true, LoadAvg1: 32.0, LoadAvgAvailable: true, NumCPU: 12}
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewLoop: %v", err)
+	}
+	if got := l.hostPressureMinLanes(); got != 3 {
+		t.Fatalf("hostPressureMinLanes = %d, want 3", got)
+	}
+	agentDecision := Decision{Action: ActionDispatch, RunRequest: &run.Request{RunID: "run-3", Backend: "codex"}}
+	claimed := map[string]bool{"run-1": true, "run-2": true}
+	if ok, reason := l.allowDispatchUnderHostPressure(agentDecision, claimed, time.Now()); !ok || reason != "" {
+		t.Fatalf("min_lanes=3 from LoopConfig should allow 3rd worker, got (%v, %q)", ok, reason)
+	}
+}

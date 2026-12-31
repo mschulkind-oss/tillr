@@ -112,6 +112,9 @@ func TestConfigFaceReportsEverySettingWithItsPrecedenceSource(t *testing.T) {
 	if got := by["ordinary_lanes"]; got.Source != sourceBuiltinDefault || asInt(got.Value) != 2 {
 		t.Errorf("default ordinary_lanes = %+v, want 2 from the built-in default", got)
 	}
+	if got := by["min_lanes"]; got.Source != sourceBuiltinDefault || asInt(got.Value) != 1 {
+		t.Errorf("default min_lanes = %+v, want 1 from the built-in default", got)
+	}
 
 	t.Setenv("TILLR_DRAIN_LANES", "4")
 	if got := configJSON(t, root, storePath)["ordinary_lanes"]; got.Source != sourceEnv || asInt(got.Value) != 4 {
@@ -132,8 +135,16 @@ func TestConfigFaceReportsEverySettingWithItsPrecedenceSource(t *testing.T) {
 	if err := drain.Scale(context.Background(), storePath, 7); err != nil {
 		t.Fatal(err)
 	}
-	if got := configJSON(t, root, storePath)["ordinary_lanes"]; got.Source != "operator" || asInt(got.Value) != 7 || got.Status == "" {
+	floor := 3
+	if _, err := drain.ScaleTargets(context.Background(), storePath, drain.ScaleRequest{MinLanes: &floor}); err != nil {
+		t.Fatal(err)
+	}
+	by = configJSON(t, root, storePath)
+	if got := by["ordinary_lanes"]; got.Source != "operator" || asInt(got.Value) != 7 || got.Status == "" {
 		t.Errorf("operator ordinary_lanes = %+v, want 7 from operator with a status", got)
+	}
+	if got := by["min_lanes"]; got.Source != "operator" || asInt(got.Value) != 3 || got.Status == "" {
+		t.Errorf("operator min_lanes = %+v, want 3 from operator with a status", got)
 	}
 	code, text := runConfigFace(t, "--root", root, "--store", storePath)
 	if code != 0 || text == "" {

@@ -945,9 +945,56 @@ func (l *Loop) storeLiveLanes(ctx context.Context, target []string, refreshSessi
 	return nil
 }
 
+func (l *Loop) resolveStartupMinLanes(ctx context.Context, inPlaceRestart bool) error {
+	if l.cfg.MinLanes == nil {
+		return nil
+	}
+	floor := *l.cfg.MinLanes
+	if floor < 0 {
+		return Usagef("loop needs --min-lanes N (N >= 0)")
+	}
+	l.scale.minLanes.Store(&floor)
+	if !l.cfg.LiveScale || inPlaceRestart {
+		return nil
+	}
+	operator, err := user.Current()
+	if err != nil {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(runtimeConfigSchema); err != nil {
+			return err
+		}
+		var previous *int
+		if err := tx.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, runtimeconfig.MinLanes).Scan(&previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
+VALUES(?,?,'operator',?,?) ON CONFLICT(key) DO UPDATE SET
+value_json=excluded.value_json,source=excluded.source,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, runtimeconfig.MinLanes, floor, at.Format(time.RFC3339Nano), operator.Username); err != nil {
+			return err
+		}
+		if previous != nil && *previous != floor {
+			return appendEffectOn(tx, configChangedKind, "drain-config", runtimeconfig.MinLanes, map[string]any{
+				"key": runtimeconfig.MinLanes, "previous": previous, "value": floor, "source": "operator", "updated_by": operator.Username, "loop_present": true,
+			}, at)
+		}
+		return nil
+	})
+}
+
 // resolveStartupLaneCount reconciles the loop's startup ordinary lane count with
 // drain_runtime_config and writes one provenance line before lanes are staged.
 func (l *Loop) resolveStartupLaneCount(ctx context.Context, inPlaceRestart bool) error {
+	if err := l.resolveStartupMinLanes(ctx, inPlaceRestart); err != nil {
+		return err
+	}
 	if !l.cfg.LiveScale {
 		if l.cfg.ExplicitLanes != nil {
 			l.reportf("loop: ordinary lanes: %d (from --lanes flag)\n", *l.cfg.ExplicitLanes)
@@ -1311,7 +1358,12 @@ func (l *Loop) refreshOrdinaryLaneFloor(ctx context.Context) error {
 		return err
 	}
 	if !found {
-		l.scale.minLanes.Store(nil)
+		if l.cfg.MinLanes != nil {
+			v := *l.cfg.MinLanes
+			l.scale.minLanes.Store(&v)
+		} else {
+			l.scale.minLanes.Store(nil)
+		}
 		return nil
 	}
 	if floor < 0 {
