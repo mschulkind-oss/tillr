@@ -643,3 +643,104 @@ func TestRestageLaneFinishesInterruptedRestage(t *testing.T) {
 		})
 	}
 }
+
+func TestRestageHeldStaleBaseInvalidatesWorkflowNodeReuse(t *testing.T) {
+	runCase := func(t *testing.T, withWriteStage bool) {
+		ctx := context.Background()
+		f, l := passFixture(t, "item-a")
+		if l.cfg.Policy == nil {
+			l.cfg.Policy = &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}}
+		}
+		l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), `{"gate":{"argv":["true"]}}`)
+		wf := `{"name":"audible-deliver","version":1,"stages":[{"id":"0_prep","kind":"agent","seat":"build","access":"read_only","outputs":{"prep":"markdown"}},{"id":"1_implement_and_render","kind":"agent","seat":"build","access":"write","inputs":{"prep":"markdown"},"outputs":{"render_manifest":"json"}},{"id":"3_audio_judge","kind":"agent","seat":"build","access":"read_only","inputs":{"render_manifest":"json"}},{"id":"4_mechanical_gate","kind":"command","command_ref":"gate","access":"read_only"}],"edges":[{"from_node":"0_prep","from_output":"prep","to_node":"1_implement_and_render","to_input":"prep"},{"from_node":"1_implement_and_render","from_output":"render_manifest","to_node":"3_audio_judge","to_input":"render_manifest"},{"from_node":"3_audio_judge","to_node":"4_mechanical_gate"}],"exit":{"requires_nodes":["0_prep","1_implement_and_render","3_audio_judge","4_mechanical_gate"]}}`
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/audible-deliver@v1.json"), wf)
+		runGit(t, f.root, "add", "config/tillr")
+		runGit(t, f.root, "commit", "-qm", "audible-deliver workflow")
+
+		l.cfg.Lanes = []string{"lane-1"}
+		if err := l.stageLanes(ctx); err != nil {
+			t.Fatal(err)
+		}
+		worktree := l.laneTarget("lane-1")
+		trunkOld := runGit(t, f.root, "rev-parse", TrunkRef)
+		oldBase := runGit(t, f.root, "commit-tree", trunkOld+"^{tree}", "-m", "old item base")
+		writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), ItemBaseSHAFile), oldBase+"\n")
+		if err := os.MkdirAll(filepath.Join(worktree, "tools/item-a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(worktree, "tools/item-a/work.txt"), "work\n")
+		runGit(t, worktree, "add", ".")
+		runGit(t, worktree, "commit", "-qm", "off-trunk work")
+		laneHead := runGit(t, worktree, "rev-parse", "HEAD")
+
+		a5n4 := "run-item-a-a5-n4"
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET workflow='audible-deliver@v1' WHERE item_id='item-a'`); err != nil {
+				return err
+			}
+			rows := []struct {
+				node, runID, outcome string
+			}{
+				{"0_prep", "run-item-a-a5-n1", "passed"},
+				{"4_mechanical_gate", a5n4, "running"},
+			}
+			if withWriteStage {
+				rows = []struct {
+					node, runID, outcome string
+				}{
+					{"0_prep", "run-item-a-a5-n1", "passed"},
+					{"1_implement_and_render", "run-item-a-a5-n2", "passed"},
+					{"3_audio_judge", "run-item-a-a5-n3", "passed"},
+					{"4_mechanical_gate", a5n4, "running"},
+				}
+			}
+			for _, row := range rows {
+				if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',5,?,?,?)`, row.node, row.runID, row.outcome); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-a',5,'0_prep','run-item-a-a5-n1','prep','markdown','sha-p','prep.md')`); err != nil {
+				return err
+			}
+			if withWriteStage {
+				if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-a',5,'1_implement_and_render','run-item-a-a5-n2','render_manifest','json','sha-m','manifest.json')`); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES(?,?,?,?,?,?,?,?,?)`,
+				a5n4, "item-a", "lane-1", "command", "exited", 1, 2, "[]", 1); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id,leased_until) VALUES('lane-1','leased','leased',?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state='leased', retention_state='leased', run_id=excluded.run_id, leased_until=NULL`, a5n4)
+			return err
+		})
+		snap := runGit(t, f.root, "commit-tree", laneHead+"^{tree}", "-p", laneHead, "-m", "snapshot")
+		runGit(t, f.root, "update-ref", preservedPrefix+a5n4, snap)
+		if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: a5n4, LaneID: "lane-1", HeadSHA: laneHead}, ReasonStaleBase,
+			"item_base_sha is on neither lane HEAD nor rewritten trunk; class: "+staleBaseNoCandidateClassKey); err != nil {
+			t.Fatal(err)
+		}
+		newBase := runGit(t, f.root, "commit-tree", oldBase+"^{tree}", "-m", "rewritten trunk")
+		trunkRef := runGit(t, f.root, "rev-parse", "--symbolic-full-name", TrunkRef)
+		runGit(t, f.root, "update-ref", trunkRef, newBase, trunkOld)
+
+		if err := l.restageHeldStaleBases(ctx); err != nil {
+			t.Fatalf("restageHeldStaleBases: %v", err)
+		}
+		if staleBaseHeld(t, f) {
+			t.Fatal("stale-base hold is still active after restageHeldStaleBases")
+		}
+
+		d := decisionFor(t, l, "item-a").decision
+		if d.Action != ActionDispatch && d.Action != ActionRetry {
+			t.Fatalf("decision after restage = %+v, want dispatch/retry", d)
+		}
+		if d.NodeIndex != 0 || len(d.ReusedNodes) > 0 || d.ReusedAttempt != 0 {
+			t.Fatalf("decision after restage reused workflow state: NodeIndex=%d ReusedNodes=%v ReusedAttempt=%d, want (0, [], 0)",
+				d.NodeIndex, d.ReusedNodes, d.ReusedAttempt)
+		}
+	}
+	t.Run("prep-only", func(t *testing.T) { runCase(t, false) })
+	t.Run("full-stages", func(t *testing.T) { runCase(t, true) })
+}

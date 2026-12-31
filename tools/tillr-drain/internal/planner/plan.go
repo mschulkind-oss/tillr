@@ -2567,10 +2567,28 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			selectedW := w
 			reusedFrom := 0
 			e := p.returnedEnding(item.ItemID)
-			if forcedPilot || (p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil) {
+			restagedRetry := false
+			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {
+				if row, ok := retries[item.ItemID]; ok && row.RequestedBy == "drain:restage-stale-base" {
+					restagedRetry = true
+				} else if retry.SupersedesRunID != "" {
+					if err := p.withReader(func(r *store.Reader) error {
+						var exists int
+						qErr := r.QueryRow(`SELECT 1 FROM events WHERE kind='drain.restage-done' AND object_id=? LIMIT 1`, retry.SupersedesRunID).Scan(&exists)
+						if qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
+							return qErr
+						}
+						restagedRetry = exists == 1
+						return nil
+					}); err != nil {
+						return nil, nil, storelog.ReadFailure(err)
+					}
+				}
+			}
+			if forcedPilot || restagedRetry || (p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil) {
 				e = nil
 			}
-			if retry := p.retryFor(item.ItemID); !forcedPilot && retry != nil && retry.Refusal == "" && loadErr == nil {
+			if retry := p.retryFor(item.ItemID); !forcedPilot && !restagedRetry && retry != nil && retry.Refusal == "" && loadErr == nil {
 				c := withRetryOrigin(p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID), RetryOriginOperator)
 				if c != nil && !c.Available {
 					e = nil
@@ -2722,7 +2740,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					e = nil
 				}
 			}
-			if _, retrying := retries[item.ItemID]; retrying && !retainedGraph && w != nil && loadErr == nil && hasNodes {
+			if _, retrying := retries[item.ItemID]; retrying && !restagedRetry && !retainedGraph && w != nil && loadErr == nil && hasNodes {
 				reusedFrom = p.nextAttempt(item.ItemID) - 1
 				if n := p.nodeCounts[item.ItemID]; n > 0 {
 					reusedFrom = n
@@ -2850,7 +2868,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				}
 			}
 			var retryFromNode *runhistory.RetryFromNodePayload
-			if w != nil && loadErr == nil {
+			if w != nil && loadErr == nil && !restagedRetry {
 				if r := p.retryFor(item.ItemID); r != nil {
 					if fn, ok := p.RetryFromNodes[item.ItemID][r.retryID]; ok && fn.FromNode != "" {
 						for idx, st := range w.Stages {
