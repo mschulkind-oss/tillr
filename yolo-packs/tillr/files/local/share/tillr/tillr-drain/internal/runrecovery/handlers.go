@@ -212,7 +212,7 @@ func (DefaultHandlers) AmendOrSplit(_ context.Context, _ SettleMechanicInput) (S
 }
 
 func (DefaultHandlers) FileDefectAndWait(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
-	return SettleMechanicOutput{Action: string(StateFileDefectAndWait)}, nil
+	return SettleMechanicOutput{Action: string(StateFileDefectAndWait), Reason: "retry-circuit-breaker"}, nil
 }
 
 func (DefaultHandlers) RerunEvidenceStep(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {

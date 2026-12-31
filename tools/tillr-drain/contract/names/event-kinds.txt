@@ -119,6 +119,7 @@ drain.node-answer-consumed
 drain.node-ending
 drain.node-exception
 drain.node-output-accepted
+drain.node.resettled
 drain.obstacle-hold
 drain.obstacle-hold-cleared
 drain.operator-hold
@@ -168,6 +169,7 @@ drain.retirement
 drain.retry-token-ceiling
 drain.retry.ack
 drain.retry.design
+drain.retry.from-node
 drain.retry.stage
 drain.retry.withdraw
 drain.revert

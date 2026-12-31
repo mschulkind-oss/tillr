@@ -21,6 +21,7 @@ ConditionHoldGroup
 DefaultBackoffBase
 DefaultFallbackPollInterval
 DefaultFixerGateProgram
+DefaultHostCPUPSIThreshold
 DefaultMaxConcurrentGates
 DefaultNodeTimeoutMS
 DefaultReplayProgram
@@ -71,6 +72,8 @@ PushOnce
 PushOutcome
 QuestionSource
 QuestionsIndexStatus
+ReSettleNode
+ReSettleRequest
 ReadBuildStamp
 ReadCutoff
 ReadGatePolicy

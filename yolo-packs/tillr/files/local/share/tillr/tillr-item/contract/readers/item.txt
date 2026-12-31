@@ -1,5 +1,6 @@
 AcknowledgeNoticesForRun
 ActorMechanical
+AddDerivedFromEdge
 AddKind
 AllClaimClasses
 AllUnacknowledgedNotices
@@ -117,6 +118,7 @@ LandedBlocker
 LandingReference
 LatestAmendmentID
 LeftUndoneAnswerInput
+LeftUndoneCriterionIDs
 LeftUndoneEntries
 LeftUndoneEntry
 LeftUndoneEntryAnswer
@@ -168,6 +170,8 @@ OwnerQuestionID
 ParseWorkingMethods
 PendingLeftUndone
 PendingSplitCall
+PlaceBlockerToFront
+PlaceWhy
 PreloadDesignLanding
 ProseRewriteFindings
 ProseRewriteOriginal

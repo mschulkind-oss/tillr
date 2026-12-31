@@ -87,7 +87,7 @@ event triage_breaker
 
 event settle_mechanic
   input { Verdict string, MayAmend bool, FileTillrBug bool, EvidenceConfirmedMissing bool }
-  output { Action string }
+  output { Action string, Reason string }
 
 event settle_evidence
   input { EvidenceMissing bool, RerunCount int, TypedRefusal bool, ReproducedInfra bool, ItemLocalCause bool, SignatureItems int, OpenDefect bool }

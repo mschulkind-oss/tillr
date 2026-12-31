@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -306,9 +307,11 @@ func (l *Loop) settleOfferedCheckProof(ctx context.Context, c Candidate, gate *G
 				continue
 			}
 			for _, check := range verdict.Payload.Checks {
-				if check.Result != "skipped" {
-					passed[check.ID] = check.Result == "pass" && !slices.Contains(gate.FailingChecks, check.ID)
+				if check.Result == checkresult.DetailSkipped {
+					continue
 				}
+				result := checkresult.Classify(checkresult.Observation{Source: checkresult.CachedRecord, Word: check.Result})
+				passed[check.ID] = result.Outcome == checkresult.Pass && !slices.Contains(gate.FailingChecks, check.ID)
 			}
 		}
 	}

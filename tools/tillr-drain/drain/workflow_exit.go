@@ -193,10 +193,9 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 	if err != nil || rec.State != run.StateExited || rec.ExitCode == nil || (*rec.ExitCode != 0 && *rec.ExitCode != 1) {
 		return l.settleInfraInvalidTriage(ctx, d, rec, at)
 	}
-	route := func(verdict string, mayAmend, fileBug bool) (runrecovery.State, error) {
-		result, err := runrecovery.Step(ctx, runrecovery.StateMechanicTriaging, runrecovery.EventSettleMechanic,
+	route := func(verdict string, mayAmend, fileBug bool) (runrecovery.TransitionResult, error) {
+		return runrecovery.Step(ctx, runrecovery.StateMechanicTriaging, runrecovery.EventSettleMechanic,
 			runrecovery.SettleMechanicInput{Verdict: verdict, MayAmend: mayAmend, FileTillrBug: fileBug}, runrecovery.DefaultHandlers{})
-		return result.To, err
 	}
 	obstacle := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": v.Command, "PATHS": strings.Join(v.Paths, ", "), "EVIDENCE": v.Diagnosis}}
 	fileBug := l.postLandingSettings().BreakerTillrBugRoute == settings.BreakerTillrBugFileItem && v.Command != "" &&
@@ -227,7 +226,7 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 	}
 	var defect string
 	var defectRefusal refusalPayload
-	if !recorded && disposition == runrecovery.StateFileDefectAndWait {
+	if !recorded && disposition.To == runrecovery.StateFileDefectAndWait {
 		defect, err = l.fileDefectItem(ctx, d.ItemID, obstacle)
 		if err != nil {
 			return laneOutcome{err: err}
@@ -245,7 +244,7 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 				return err
 			}
 			var retry *internalplanner.BreakerRetry
-			if disposition == runrecovery.StateRetryWithBrief {
+			if disposition.To == runrecovery.StateRetryWithBrief {
 				binding, refusals, err := internalplanner.ReadBreakerBinding(tx.Reader(), d.ItemID)
 				if err != nil {
 					return err
@@ -273,13 +272,13 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 					}
 				}
 			}
-			switch disposition {
+			switch disposition.To {
 			case runrecovery.StateFileDefectAndWait:
 				if err := appendEffectOn(tx, RefusalKind, "run", rec.RunID, defectRefusal, at); err != nil {
 					return err
 				}
 				if err := l.recordItemFaultTx(tx, ItemFault{ItemID: d.ItemID, RunID: d.SupersedesRunID, LaneID: d.LaneID,
-					Reason: ReasonRetryCircuitBreaker, Detail: v.Diagnosis, ClearItem: defect}); err != nil {
+					Reason: disposition.Output.(runrecovery.SettleMechanicOutput).Reason, Detail: v.Diagnosis, ClearItem: defect}); err != nil {
 					return err
 				}
 			case runrecovery.StateCloseObsolete:
@@ -300,7 +299,7 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 				}
 			}
 			return appendEffectOn(tx, internalplanner.BreakerTriageKind, "item", d.ItemID,
-				internalplanner.BreakerTriage{RunID: rec.RunID, Attempt: d.Attempt, Disposition: disposition, Diagnosis: v.Diagnosis, Retry: retry}, at)
+				internalplanner.BreakerTriage{RunID: rec.RunID, Attempt: d.Attempt, Disposition: disposition.To, Diagnosis: v.Diagnosis, Retry: retry}, at)
 		}); err != nil {
 			return laneOutcome{err: err}
 		}

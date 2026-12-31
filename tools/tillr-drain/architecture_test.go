@@ -97,6 +97,7 @@ var drainAllowlist = map[string]bool{
 	"held_lane.go":                true,
 	"held_lane_liveness.go":       true,
 	"hook_completion.go":          true,
+	"host_pressure.go":            true, // Loop-side throttling; aimd owns host pressure sampling.
 	"hooks.go":                    true,
 	"idle.go":                     true,
 	"infrastructure_hold.go":      true,
@@ -157,6 +158,7 @@ var drainAllowlist = map[string]bool{
 	"restart_rolling.go":          true,
 	"restart_work.go":             true,
 	"resume.go":                   true,
+	"resettle.go":                 true, // Operator entry point reuses the drain node settlement path.
 	"retire.go":                   true,
 	"retired_order.go":            true,
 	"retries.go":                  true,

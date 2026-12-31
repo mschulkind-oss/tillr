@@ -135,12 +135,12 @@ Spend one automatic diagnosis per item on a valid verdict, re-arm the mechanic o
 | `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicRearmIsDenied` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain`, automatic | — |
 | `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsAvailable` | `CompletedTriages < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateBreaker` | `DispatchMechanic` -> `{Action}` | `mechanic_triaging` | `drain`, automatic | — |
 | `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsUnavailable` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain`, automatic | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicClosesObsolete` | — | `CloseObsolete` -> `{Action}` | `close_obsolete` | `drain`, automatic | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRetriesWithBrief` | — | `RetryWithBrief` -> `{Action}` | `retry_with_brief` | `drain`, automatic | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicAmendsOrSplits` | — | `AmendOrSplit` -> `{Action}` | `amend_or_split` | `drain`, automatic | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicFilesDefect` | — | `FileDefectAndWait` -> `{Action}` | `file_defect_and_wait` | `drain`, automatic | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRecoversEvidence` | — | `RerunEvidenceStep` -> `{Action}` | `evidence_rerunning` | `drain`, automatic | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicNeedsWhale` | — | `EscalateMechanic` -> `{Action}` | `escalate_whale` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicClosesObsolete` | — | `CloseObsolete` -> `{Action, Reason}` | `close_obsolete` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRetriesWithBrief` | — | `RetryWithBrief` -> `{Action, Reason}` | `retry_with_brief` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicAmendsOrSplits` | — | `AmendOrSplit` -> `{Action, Reason}` | `amend_or_split` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicFilesDefect` | — | `FileDefectAndWait` -> `{Action, Reason}` | `file_defect_and_wait` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRecoversEvidence` | — | `RerunEvidenceStep` -> `{Action, Reason}` | `evidence_rerunning` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicNeedsWhale` | — | `EscalateMechanic` -> `{Action, Reason}` | `escalate_whale` | `drain`, automatic | — |
 
 ### evidence_recovery
 

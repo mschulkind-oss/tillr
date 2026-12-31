@@ -48,6 +48,8 @@ write-functions tillr-run run-table-writes
 package tillr-land land
 table tillr-land landings
 table tillr-land landing_claims
+# Retry-from-node can recover the writer head from a recorded candidate.
+table tillr-land candidates
 # Slice 9a: the drain decodes the gate's own verdict examples and exit codes (gate_contract_test.go).
 package tillr-gate gate
 package tillr-gate checkdecl

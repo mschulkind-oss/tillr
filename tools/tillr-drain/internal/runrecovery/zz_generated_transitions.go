@@ -342,6 +342,7 @@ type SettleMechanicInput struct {
 
 type SettleMechanicOutput struct {
 	Action string
+	Reason string
 }
 
 type SettleEvidenceInput struct {

@@ -127,6 +127,13 @@ func TestBreakerTriageHasOneAttemptAndFiveExits(t *testing.T) {
 			if err != nil || out.To != tc.want {
 				t.Fatalf("got %+v, %v; want %s", out, err, tc.want)
 			}
+			wantReason := ""
+			if tc.want == StateFileDefectAndWait {
+				wantReason = "retry-circuit-breaker"
+			}
+			if result, ok := out.Output.(SettleMechanicOutput); !ok || result.Reason != wantReason {
+				t.Fatalf("output = %+v; want mechanic result with reason %q", out.Output, wantReason)
+			}
 		})
 	}
 }

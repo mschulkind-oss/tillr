@@ -36,6 +36,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/reviewrules"
@@ -1676,7 +1677,8 @@ func (l *Loop) preGatePassedChecks(runID string) []string {
 	var passed []string
 	seen := map[string]bool{}
 	for _, ch := range verdict.Checks {
-		if ch.CheckID == "" || ch.Result != "pass" || seen[ch.CheckID] {
+		if ch.CheckID == "" || seen[ch.CheckID] ||
+			checkresult.Classify(checkresult.Observation{Source: checkresult.CachedRecord, Word: ch.Result}).Outcome != checkresult.Pass {
 			continue
 		}
 		seen[ch.CheckID] = true

@@ -13,6 +13,7 @@ blocked-waiter-missing
 call-answered
 call-other-item
 call-unknown
+charter-workflow-required
 checklist-claim-conflict
 checklist-immutable
 checklist-invalid

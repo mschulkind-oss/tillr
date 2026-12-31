@@ -36,6 +36,6 @@ func TestInitHookCharterPrintsRequestNextStep(t *testing.T) {
 		t.Fatalf("stderr = %q, want hook charter next steps", stderr)
 	}
 	if strings.Contains(stderr, "tillr-item sync") {
-		t.Fatalf("stderr = %q, must not print git-landing tillr-item sync hint", stderr)
+		t.Fatalf("stderr = %q, must not print the tillr-item sync hint for a hook charter", stderr)
 	}
 }

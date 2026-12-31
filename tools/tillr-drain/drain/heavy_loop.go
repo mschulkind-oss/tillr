@@ -2667,3 +2667,22 @@ func heavyUnknownDetail(run HeavyRun) string {
 	}
 	return "heavy proof ended unknown without a verdict: " + strings.Join(parts, "; ")
 }
+
+func (l *Loop) fileBestEffortHeavyRepairs(ctx context.Context, sha string, checks []HeavyCheck) error {
+	if l == nil || l.cfg.Store == "" || len(checks) == 0 {
+		return nil
+	}
+	return heavycadence.FileBestEffortRepairs(ctx, heavycadence.RepairInput{
+		Root: l.cfg.Root, StorePath: l.cfg.Store, TrunkRef: l.trunkRef(), TipSHA: sha, Checks: checks,
+		Now: l.nowTimeUTC(), LogPathFor: l.heavyLog, ExpandPaths: l.expandFixerPaths,
+		FinishedFunc: finishedState, Reportf: l.reportf,
+		LinkObligations: func(tx *store.Tx, child string, checks []string) error {
+			for _, check := range checks {
+				if err := admitHeavyCheck(tx, sha, check, child, l.nowTimeUTC()); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	})
+}
