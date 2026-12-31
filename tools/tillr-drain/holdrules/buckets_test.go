@@ -13,7 +13,7 @@ var allEvidence = []Evidence{
 	{EvidenceCondition, "c-1"},
 }
 
-// Section 13.5 of docs/design/escalation-ladder.md assigns each of the 174 rows one bucket
+// Section 13.5 of docs/design/escalation-ladder.md assigns each of the 175 rows one bucket
 // and one next mover; these totals pin that assignment so a changed row shows up here.
 func TestBucketAndMoverTotalsMatchSection13_5(t *testing.T) {
 	buckets := map[Bucket]int{}
@@ -22,8 +22,8 @@ func TestBucketAndMoverTotalsMatchSection13_5(t *testing.T) {
 		buckets[rule.Bucket]++
 		movers[rule.NextMover]++
 	}
-	wantBuckets := map[Bucket]int{BucketReady: 15, BucketWaiting: 47, BucketDeferred: 5, BucketNeedsOwner: 4, BucketFaulted: 103}
-	wantMovers := map[NextMover]int{MoverDrain: 105, MoverMechanic: 61, MoverOwner: 8}
+	wantBuckets := map[Bucket]int{BucketReady: 15, BucketWaiting: 47, BucketDeferred: 5, BucketNeedsOwner: 4, BucketFaulted: 104}
+	wantMovers := map[NextMover]int{MoverDrain: 106, MoverMechanic: 61, MoverOwner: 8}
 	for b, want := range wantBuckets {
 		if buckets[b] != want {
 			t.Errorf("bucket %s: %d rows, want %d", b, buckets[b], want)
@@ -34,8 +34,8 @@ func TestBucketAndMoverTotalsMatchSection13_5(t *testing.T) {
 			t.Errorf("next mover %s: %d rows, want %d", m, movers[m], want)
 		}
 	}
-	if len(Rules) != 174 {
-		t.Errorf("Rules has %d rows, want 174", len(Rules))
+	if len(Rules) != 175 {
+		t.Errorf("Rules has %d rows, want 175", len(Rules))
 	}
 }
 

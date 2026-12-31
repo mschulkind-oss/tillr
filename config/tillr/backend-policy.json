@@ -16,6 +16,7 @@
     "docs": "pi-build",
     "verify": "pi",
     "tricky": "pi",
+    "spike": "pi",
     "triage": "pi-scout",
     "mechanic": "pi-designer"
   },

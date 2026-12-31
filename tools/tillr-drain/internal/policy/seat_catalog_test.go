@@ -2,12 +2,13 @@ package policy
 
 import (
 	"bytes"
-	workflowir "github.com/mschulkind-oss/tillr/workflow"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
 const catalogDoc = `{"read_only_seats":["triage"],"seat_purposes":{"build":"Build it.","triage":"Triage it."}}`
@@ -115,8 +116,11 @@ func TestSeatCatalogMalformedFileIsRefused(t *testing.T) {
 
 func TestPilotSeatContract(t *testing.T) {
 	catalog, err := LoadSeatCatalog("../../../..")
-	if err != nil || catalog == nil {
-		t.Fatalf("catalog: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if catalog == nil {
+		t.Fatalf("missing pilot seat catalog at %s", SeatCatalogPath("../../../.."))
 	}
 	p := &Policy{DefaultBackend: "first", Seats: map[string]string{"build": "first"}}
 	p.applySeatCatalog(catalog)

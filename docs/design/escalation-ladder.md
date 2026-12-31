@@ -732,7 +732,7 @@ Replaced: the current owner-kind rules and their targets are in [Section 13.4](#
 
 **The next mover** *(coined here)* is who acts next, as one of three words. It is coarser than `HandlerKind` and never replaces it: `drain` covers loop transitions and every seat the drain dispatches (`worker`, `designer`); `mechanic` is the recovery rung, `rung:whale`; `owner` is the owner.
 
-**The assignment.** Read from [`hold-rules.json`](../../tools/tillr-drain/contract/holds/hold-rules.json) at `a82b913ae513` on 2026-12-25, which holds 174 rules. Each reason matches exactly one row below.
+**The assignment.** Read from [`hold-rules.json`](../../tools/tillr-drain/contract/holds/hold-rules.json) at `a82b913ae513` on 2026-12-25, which held 174 rules. The `seat-contract` designer hold brings the total to 175. Each reason matches exactly one row below.
 
 | Reasons | Bucket | Next mover | Count |
 | :--- | :--- | :--- | ---: |
@@ -744,13 +744,13 @@ Replaced: the current owner-kind rules and their targets are in [Section 13.4](#
 | `not-due` | `deferred` | `drain` | 1 |
 | `icebox`, `held behind milestone cutoff`, `intake-source-paused`, `not-ready` | `deferred` | `owner` | 4 |
 | `question-open`, `question-blocked`, `question-blocked-external`, `condition-wait` | `needs-owner` | `owner` | 4 |
-| Every other rule whose `HandlerKind` is `drain` (21), `worker` (4) or `designer` (11) | `faulted` | `drain` | 36 |
+| Every other rule whose `HandlerKind` is `drain` (21), `worker` (4) or `designer` (12) | `faulted` | `drain` | 37 |
 | `dependency-cycle`, `judge-defective`, `no-fence`, `prose-criteria-count`, `workflow-size-budget`, `owner-only-owed` | `faulted` | `drain` | 6 |
 | Every rule whose `HandlerKind` is `whale` | `faulted` | `mechanic` | 48 |
 | `obstacle-access`, `no-policy`, `design-doc-missing`, `trunk-rewritten`, `blocker-landing-not-on-trunk`, `complete-item-declined`, `retry-judged`, `retry-unjudged` | `faulted` | `mechanic` | 8 |
 | `conflict-owner`, `obstacle-owner`, `retry-stale`, `awaiting-oq-qm2`, `awaiting-oq-qm3` (no live writer) | `faulted` | `mechanic` | 5 |
 
-*(Totals: 15 `ready`, 47 `waiting`, 5 `deferred`, 4 `needs-owner`, 103 `faulted`; 105 `drain`, 61 `mechanic`, 8 `owner`.)*
+*(Totals: 15 `ready`, 47 `waiting`, 5 `deferred`, 4 `needs-owner`, 104 `faulted`; 106 `drain`, 61 `mechanic`, 8 `owner`.)*
 
 - **The values are written on each row, not computed at run time.** The handler-based lines above are shorthand for this table only. `Unknown`, the rule for an unrecognized reason, is `faulted` / `mechanic`. A detail suffix on a reason resolves as it does today.
 - **A new reason must state its own bucket.** The table test refuses an empty or unlisted value.

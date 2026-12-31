@@ -1440,6 +1440,16 @@
     "next_mover": "drain"
   },
   {
+    "reason": "seat-contract",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "revise the workflow or split the item to fit the seat contract",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer",
+    "bucket": "faulted",
+    "next_mover": "drain"
+  },
+  {
     "reason": "seat-degraded",
     "class": "ready",
     "where": "queue",

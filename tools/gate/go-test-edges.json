@@ -434,6 +434,9 @@
   "github.com/mschulkind-oss/tillr-drain/internal/policy": {
     "builds": [],
     "read_tests": {
+      "config/tillr/seats.json": [
+        "TestPilotSeatContract"
+      ],
       "mise.toml": [
         "TestRefusedWindowAcceptsClaudeRateLimitedFixture"
       ],
@@ -442,6 +445,7 @@
       ]
     },
     "reads": [
+      "config/tillr/seats.json",
       "mise.toml",
       "tools/tillr-run/backends/"
     ]

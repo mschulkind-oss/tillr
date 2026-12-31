@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/setupcheck"
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
 type lintWorkflow struct {
@@ -61,6 +62,7 @@ type lintWorkflowArg struct {
 }
 
 type lintWorkflowStage struct {
+	SeatFit      *workflowir.SeatFit `json:"seat_fit,omitempty"`
 	ID           string              `json:"id"`
 	Kind         string              `json:"kind"`
 	Seat         string              `json:"seat"`
@@ -1286,6 +1288,7 @@ func validSeatName(seat string) bool {
 // seatCatalog is <root>/config/tillr/seats.json: the repository's canonical
 // read_only_seats and seat_purposes (the drain's policy.SeatCatalog reads the same file).
 type seatCatalog struct {
+	Contracts     json.RawMessage   `json:"contracts,omitempty"` // Fit is checked at drain admission.
 	ReadOnlySeats []string          `json:"read_only_seats"`
 	SeatPurposes  map[string]string `json:"seat_purposes"`
 }

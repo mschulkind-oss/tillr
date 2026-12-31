@@ -214,6 +214,14 @@ func TestEveryReasonConstantHasAHoldRule(t *testing.T) {
 	}
 }
 
+func TestSeatContractHoldRuleResolvesReasonWithDetail(t *testing.T) {
+	t.Parallel()
+	const reason = "seat-contract: build: write scope does not fit the contract"
+	if got := holdrules.BaseReason(reason); got != "seat-contract" {
+		t.Fatalf("BaseReason(%q) = %q, want seat-contract", reason, got)
+	}
+}
+
 func holdRuleProblems(reasons map[string]string, rules map[string]holdrules.Rule) []string {
 	var problems []string
 	for name, reason := range reasons {

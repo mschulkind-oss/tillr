@@ -238,7 +238,7 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	}
 	// The design table is supplemented by recorded rows bound to the same ladder.
 	// The removed release-stabilization hold no longer contributes an owner reason.
-	want := map[HandlerKind]int{HandlerDrain: 76, HandlerWorker: 6, HandlerDesigner: 16, HandlerWhale: 48, HandlerOwner: 28, HandlerHistory: 0}
+	want := map[HandlerKind]int{HandlerDrain: 76, HandlerWorker: 6, HandlerDesigner: 17, HandlerWhale: 48, HandlerOwner: 28, HandlerHistory: 0}
 	for k, n := range want {
 		if counts[k] != n {
 			t.Errorf("%s rules = %d, want %d", k, counts[k], n)

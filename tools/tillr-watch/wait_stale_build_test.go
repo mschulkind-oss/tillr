@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +61,34 @@ func startInstalledWatchChild(t *testing.T, bin string, args ...string) *cliChil
 	return startInstalledWatchChildEnv(t, bin, nil, args...)
 }
 
+func installedWatchAttached(ctx context.Context, s *store.Store) bool {
+	var attached bool
+	err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM foreground_delivery WHERE owner_handle = ? AND waiting_since IS NOT NULL)`, operatorSessionOwner).Scan(&attached)
+	})
+	return err == nil && attached
+}
+
+func waitForInstalledWatch(t *testing.T, child *cliChild, check func(context.Context) bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if check(ctx) {
+			return
+		}
+		select {
+		case err := <-child.done:
+			t.Fatalf("watch exited before reaching the expected attachment: err=%v out=%q stderr=%q", err, child.out.String(), child.stderr.String())
+		case <-ctx.Done():
+			t.Fatalf("watch did not reach the expected attachment: %v", ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
 func TestWaitReexecsInPlaceWhenInstalledBinaryReplaced(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -73,13 +103,7 @@ func TestWaitReexecsInPlaceWhenInstalledBinaryReplaced(t *testing.T) {
 	child := startInstalledWatchChildEnv(t, installed, []string{"TILLR_WATCH_TEST_GEN_FILE=" + genFile},
 		"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "30s")
 
-	eventually(t, func() bool {
-		var attached int
-		err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='foreground' AND waiting_since IS NOT NULL`).Scan(&attached)
-		})
-		return err == nil && attached == 1
-	})
+	waitForInstalledWatch(t, child, func(ctx context.Context) bool { return installedWatchAttached(ctx, s) })
 	pid := child.cmd.Process.Pid
 
 	replacement := filepath.Join(binDir, "tillr-watch.new")
@@ -88,29 +112,20 @@ func TestWaitReexecsInPlaceWhenInstalledBinaryReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eventually(t, func() bool {
+	waitForInstalledWatch(t, child, func(ctx context.Context) bool {
 		data, err := os.ReadFile(genFile)
 		if err != nil {
 			return false
 		}
-		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		if len(lines) < 2 {
-			return false
-		}
-		var attached int
-		err = s.ReadTx(context.Background(), func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='foreground' AND waiting_since IS NOT NULL`).Scan(&attached)
-		})
-		return err == nil && attached == 1
+		want := strconv.Itoa(pid)
+		lines := strings.Fields(string(data))
+		return slices.Equal(lines, []string{want, want}) && installedWatchAttached(ctx, s)
 	})
 
 	select {
 	case err := <-child.done:
 		t.Fatalf("wait exited instead of re-execing in place: err=%v out=%q stderr=%q", err, child.out.String(), child.stderr.String())
 	default:
-	}
-	if child.cmd.Process.Pid != pid {
-		t.Fatalf("pid changed across re-exec: got %d, want %d", child.cmd.Process.Pid, pid)
 	}
 
 	fact(t, s, `{"item_id":"item-a"}`)
@@ -140,13 +155,7 @@ func TestWaitFallsBackToExit3WhenExecFails(t *testing.T) {
 	child := startInstalledWatchChild(t, installed,
 		"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "30s")
 
-	eventually(t, func() bool {
-		var attached int
-		err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='foreground' AND waiting_since IS NOT NULL`).Scan(&attached)
-		})
-		return err == nil && attached == 1
-	})
+	waitForInstalledWatch(t, child, func(ctx context.Context) bool { return installedWatchAttached(ctx, s) })
 
 	replacement := filepath.Join(binDir, "tillr-watch.new")
 	if err := os.WriteFile(replacement, []byte("not an executable"), 0o644); err != nil {
@@ -186,13 +195,7 @@ func TestWaitEndsWhenInstalledBinaryReplacedAndReexecDisabled(t *testing.T) {
 	child := startInstalledWatchChildEnv(t, installed, []string{disableReexecEnv + "=1"},
 		"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "30s")
 
-	eventually(t, func() bool {
-		var attached int
-		err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='foreground' AND waiting_since IS NOT NULL`).Scan(&attached)
-		})
-		return err == nil && attached == 1
-	})
+	waitForInstalledWatch(t, child, func(ctx context.Context) bool { return installedWatchAttached(ctx, s) })
 
 	replacement := filepath.Join(binDir, "tillr-watch.new")
 	copyExecutable(t, self, replacement)
@@ -285,13 +288,7 @@ func TestWaitReexecPreservesSeenThroughCursor(t *testing.T) {
 	child := startInstalledWatchChildEnv(t, installed, []string{"TILLR_WATCH_TEST_GEN_FILE=" + genFile},
 		"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--seen-through", "3", "--timeout", "30s")
 
-	eventually(t, func() bool {
-		var attached int
-		err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='foreground' AND waiting_since IS NOT NULL`).Scan(&attached)
-		})
-		return err == nil && attached == 1
-	})
+	waitForInstalledWatch(t, child, func(ctx context.Context) bool { return installedWatchAttached(ctx, s) })
 	pid := child.cmd.Process.Pid
 
 	replacement := filepath.Join(binDir, "tillr-watch.new")
@@ -300,25 +297,15 @@ func TestWaitReexecPreservesSeenThroughCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eventually(t, func() bool {
+	waitForInstalledWatch(t, child, func(ctx context.Context) bool {
 		data, err := os.ReadFile(genFile)
 		if err != nil {
 			return false
 		}
-		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		if len(lines) < 2 {
-			return false
-		}
-		var attached int
-		err = s.ReadTx(context.Background(), func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='foreground' AND waiting_since IS NOT NULL`).Scan(&attached)
-		})
-		return err == nil && attached == 1
+		want := strconv.Itoa(pid)
+		lines := strings.Fields(string(data))
+		return slices.Equal(lines, []string{want, want}) && installedWatchAttached(ctx, s)
 	})
-
-	if child.cmd.Process.Pid != pid {
-		t.Fatalf("pid changed across re-exec: got %d, want %d", child.cmd.Process.Pid, pid)
-	}
 
 	fact(t, s, `{"item_id":"item-b"}`)
 	fact(t, s, `{"item_id":"item-b"}`)
@@ -351,13 +338,7 @@ func TestWaitKeepsWaitingWhenOnlyBinaryTimestampChanges(t *testing.T) {
 	child := startInstalledWatchChild(t, installed,
 		"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "10s")
 
-	eventually(t, func() bool {
-		var attached int
-		err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='foreground' AND waiting_since IS NOT NULL`).Scan(&attached)
-		})
-		return err == nil && attached == 1
-	})
+	waitForInstalledWatch(t, child, func(ctx context.Context) bool { return installedWatchAttached(ctx, s) })
 
 	future := time.Now().Add(time.Hour)
 	if err := os.Chtimes(installed, future, future); err != nil {

@@ -295,6 +295,7 @@ var Rules = map[string]Rule{
 	"not-due":                      {"waits on the loop", "queue", "the due time to arrive", HandlerDrain, "drain:waitUntilDue", "Scheduled for a later time", BucketDeferred, MoverDrain},
 	"run-link-missing":             {"waits on work", "lane", "drain; recover run outcome or file a deduplicated defect item", HandlerDrain, "drain:recoverOrFileDefect", "Run record is missing its completion link; recovering", BucketFaulted, MoverDrain},
 	"boundary-scope-escape":        {"waits on work", "fence", "builder; repair the fence violation or escalate to design", HandlerWorker, "seat:worker", "Attempted to edit files outside its allowed scope", BucketFaulted, MoverDrain},
+	"seat-contract":                {"needs you", "queue", "revise the workflow or split the item to fit the seat contract", HandlerDesigner, "seat:designer", "Work does not fit the seat contract", BucketFaulted, MoverDrain},
 	"node-scope-outside-fence":     {"needs you", "fence", "correct the named node's write_scope", HandlerDesigner, "seat:designer", "Step's write scope extends outside the item's allowed files", BucketFaulted, MoverDrain},
 	"candidate-no-op":              {"needs a cause", "lane", "inspect the run's report for why it committed nothing, then authorize a retry", HandlerWhale, "rung:whale", "Run finished without making any commits", BucketFaulted, MoverMechanic},
 	"complete-item-declined":       {"needs you", "lane", "the drain files an investigation item that clears this hold when it finishes; inspect the judge report and decline reason, then authorize a retry with tillr drain retry", HandlerOwner, "rung:owner:decision", "Judge declined item completion", BucketFaulted, MoverMechanic},
@@ -439,7 +440,7 @@ func resolve(reason string) (string, bool) {
 	if strings.HasPrefix(reason, "workflow-invalid: ") {
 		return "workflow-invalid", true
 	}
-	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "intake-source-paused", "retry-circuit-breaker", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait", "condition-wait-probed", "condition-probe-failed"} {
+	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "seat-contract", "icebox", "intake-source-paused", "retry-circuit-breaker", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait", "condition-wait-probed", "condition-probe-failed"} {
 		if strings.HasPrefix(reason, named+": ") {
 			return named, true
 		}
