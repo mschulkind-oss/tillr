@@ -791,7 +791,7 @@ func closedLoopCommand(path string) ClosedLoopCall {
 			cmd.Dir = dir
 		}
 		for _, entry := range gitEnv() {
-			if !strings.HasPrefix(entry, "TILLR_") {
+			if !strings.HasPrefix(entry, "TILLR_") || strings.HasPrefix(entry, "TILLR_BENCH_") {
 				cmd.Env = append(cmd.Env, entry)
 			}
 		}

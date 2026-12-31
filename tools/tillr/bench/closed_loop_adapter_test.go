@@ -100,6 +100,27 @@ done
 	return file
 }
 
+func TestClosedLoopCommandAdapterEnvironment(t *testing.T) {
+	t.Setenv("TILLR_BENCH_ARCHIVE_DIR", "/test/archive")
+	t.Setenv("TILLR_BENCH_PROOF_CMD", `["go","test","./..."]`)
+	t.Setenv("TILLR_BENCH_MODEL_TRICKY", "test-model")
+	t.Setenv("TILLR_STORE", "/test/store")
+	t.Setenv("TILLR_ROOT", "/test/root")
+	t.Setenv("TILLR_NON_LANDING", "0")
+	adapter := testPi(t, `cat >/dev/null
+test "${TILLR_BENCH_ARCHIVE_DIR:-}" = /test/archive || exit 11
+test "${TILLR_BENCH_PROOF_CMD:-}" = '["go","test","./..."]' || exit 12
+test "${TILLR_BENCH_MODEL_TRICKY:-}" = test-model || exit 13
+test "${TILLR_STORE+x}${TILLR_ROOT+x}" = "" || exit 14
+test "${TILLR_NON_LANDING:-}" = 1 || exit 15
+printf '%s\n' '{}'
+`)
+	var out struct{}
+	if err := closedLoopCommand(adapter)(t.Context(), "run", nil, &out); err != nil {
+		t.Fatalf("adapter environment check failed: %v", err)
+	}
+}
+
 func TestPiSeatProviderErrorWithExitZero(t *testing.T) {
 	fixture, err := filepath.Abs("testdata/mai-http-400.jsonl")
 	if err != nil {

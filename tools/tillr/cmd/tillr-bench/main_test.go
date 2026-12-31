@@ -204,6 +204,9 @@ func storeBin(t *testing.T) string {
 
 func TestClosedLoopCheckFixtureAdmission(t *testing.T) {
 	gitIdentity(t)
+	t.Setenv("TILLR_BENCH_PROOF_CMD", `["false"]`)
+	t.Setenv("TILLR_STORE", "/test/store")
+	t.Setenv("TILLR_NON_LANDING", "0")
 	records, repo := t.TempDir(), t.TempDir()
 	inputs := filepath.Join(records, "fixture", "inputs")
 	if err := os.MkdirAll(inputs, 0700); err != nil {
@@ -242,7 +245,7 @@ func TestClosedLoopCheckFixtureAdmission(t *testing.T) {
 		Limits: bench.ClosedLoopLimits{TimeoutMS: 10000, MaxAttempts: 1, MaxTokens: 100}, SampleRule: "one fixture", Rubric: "passing proof",
 		Cases: []bench.ClosedLoopCase{{ID: "fixture", Project: "test", BaseSHA: base}}, Comparisons: []bench.ClosedLoopComparison{{Switch: "spikes", ControlPolicy: "off", TreatmentPolicy: "on"}}, Repetitions: 1}
 	for _, tc := range []struct{ name, proof, reference, negative, want string }{
-		{"passes controls", `grep -qx pass value || exit 1; printf '%s\n' '{"Action":"pass","Test":"TestProof"}'`, "reference.patch", "negative.patch", ""},
+		{"passes controls with isolated environment", `test "${TILLR_BENCH_PROOF_CMD+x}${TILLR_STORE+x}" = "" && test "$TILLR_NON_LANDING" = 1 || exit 124; grep -qx pass value || exit 1; printf '%s\n' '{"Action":"pass","Test":"TestProof"}'`, "reference.patch", "negative.patch", ""},
 		{"contradicting reference", `grep -qx pass value || exit 1; printf '%s\n' '{"Action":"pass","Test":"TestProof"}'`, "negative.patch", "", "reference control: expected proof pass, got fail"},
 		{"zero tests", `grep -qx pass value || exit 1; printf '%s\n' '{"Action":"pass","Package":"test"}'`, "reference.patch", "", "no passing named tests"},
 		{"passing base", `printf '%s\n' '{"Action":"pass","Test":"TestProof"}'`, "reference.patch", "", "base control: expected proof fail, got pass"},

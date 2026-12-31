@@ -123,7 +123,12 @@ func (c sealedCase) verifyAdmission(ctx context.Context, timeout time.Duration) 
 					return err
 				}
 			}
-			got, err := closedLoopProof(ctx, dir, a.ProofCmd, a.GoTestJSON)
+			// Admission uses the manifest's proof command, not the caller's Tillr settings.
+			cmd := closedLoopProcess(ctx, dir, a.ProofCmd...)
+			cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool { return strings.HasPrefix(entry, "TILLR_") })
+			cmd.Env = append(cmd.Env, "TILLR_NON_LANDING=1")
+			stdout, err := cmd.Output()
+			got, err := closedLoopProofResult(ctx, a.ProofCmd, a.GoTestJSON, bytes.NewReader(stdout), err)
 			if err != nil {
 				return err
 			}
