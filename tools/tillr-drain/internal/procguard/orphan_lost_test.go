@@ -165,6 +165,87 @@ func TestReapDeadLoopRunsPreservesLaneLeaseForDetachedGate(t *testing.T) {
 	}
 }
 
+func TestReapDeadLoopRunsKeepsLiveExaminerWithDeadRunOwner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "board.sqlite3")
+	db, err := store.InitFixture(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_sessions (session_id TEXT PRIMARY KEY, loop_owner BLOB, ended_at INTEGER)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, 'leased', 1, ?, NULL)`,
+			"lane-1", run.LaneStateLeased, "run-1"); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadOwner := LoopOwner{PID: 999991, Start: "12345", Domain: "local"}
+	liveExaminer := LoopOwner{PID: 999992, Start: "12346", Domain: "local"}
+	var effects []string
+	var reclaimed []string
+	ev := ReapEvidence[int]{
+		Dead:      map[LoopOwner]bool{deadOwner: true},
+		Faces:     map[string]bool{},
+		Live:      map[string]bool{},
+		Reclaimed: &reclaimed,
+	}
+	host := ReapTxHost[int]{
+		ReadPending: func(*store.Reader) ([]PendingWorkView[int], error) {
+			return []PendingWorkView[int]{{
+				ItemID:    "item-1",
+				LaneID:    "lane-1",
+				RunID:     "run-1",
+				Owner:     &deadOwner,
+				Examiner:  &liveExaminer,
+				Examining: true,
+			}}, nil
+		},
+		TerminalRecord: func(*store.Reader, string) (*run.Record, error) { return nil, nil },
+		AppendEffect: func(_ *store.Tx, kind, _ string, _ any, _ time.Time) error {
+			effects = append(effects, kind)
+			return nil
+		},
+		ReapParallel: func(context.Context, *store.Tx, int, ReapEvidence[int]) (bool, error) { return false, nil },
+		RetractClaim: func(*store.Tx, int, time.Time) error { return nil },
+		CloneRaw:     func(v int) int { return v },
+	}
+
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return ReapDeadLoopRuns(ctx, tx, time.Now().UTC(), ev, host)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(effects) != 0 {
+		t.Fatalf("unexpected effects for live examiner: %v", effects)
+	}
+	if len(reclaimed) != 0 {
+		t.Fatalf("unexpected reclaimed messages for live examiner: %v", reclaimed)
+	}
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		var state string
+		var runID sql.NullString
+		if err := r.QueryRow(`SELECT state, run_id FROM lanes WHERE lane_id = ?`, "lane-1").Scan(&state, &runID); err != nil {
+			return err
+		}
+		if state != run.LaneStateLeased || !runID.Valid || runID.String != "run-1" {
+			t.Fatalf("lane after ReapDeadLoopRuns = (%q, %v), want leased to run-1", state, runID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // OQ-FB8 Option A: S15, S16, and X3 record explicit interrupted-and-continued provenance.
 func TestReapRecordsInterruptedAndContinuedProvenance(t *testing.T) {
 	t.Parallel()

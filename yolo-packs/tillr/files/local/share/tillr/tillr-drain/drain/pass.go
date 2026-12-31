@@ -2570,11 +2570,14 @@ func (l *Loop) reconcileReadyStepHolds(ctx context.Context, plans []plannedAppli
 }
 
 func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, mainSHA *string, at time.Time, generation *string) (ok bool, result *pendingWork, applyErr error) {
+	if err := ctx.Err(); err != nil {
+		return false, nil, err
+	}
 	start := time.Now()
 	var reason, waitingOn string
 	if isDispatch(p.decision) {
 		defer func() {
-			if ok || (applyErr == nil && reason == "") {
+			if ok || (applyErr == nil && reason == "") || ctx.Err() != nil {
 				return
 			}
 			if applyErr != nil {
@@ -2876,8 +2879,8 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if err != nil {
 				return err
 			}
-			// These capacity and express-order checks need board-wide item facts.
-			items, err = readItems(tx.Reader())
+			// These capacity and express-order checks need only scalar board-wide item facts.
+			items, err = internalplanner.ReadItemFacts(tx.Reader())
 			if err != nil {
 				return err
 			}

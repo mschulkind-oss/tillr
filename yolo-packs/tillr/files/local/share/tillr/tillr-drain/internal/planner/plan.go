@@ -7996,7 +7996,12 @@ func itemFactSelect(r *store.Reader) (string, error) {
 	} else if hasRF {
 		roadmapFileCol = "COALESCE(roadmap_file, '')"
 	}
-	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + repairKindCol + `, ` + trunkRepairCol + `, ` + roadmapFileCol + `, state, COALESCE(rank, ''), COALESCE(express, 0), COALESCE(design_doc, '') FROM items `, nil
+	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + repairKindCol + `, ` + trunkRepairCol + `, ` + roadmapFileCol + `, state, COALESCE(rank, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(design_doc, '') FROM items `, nil
+}
+
+// ReadItemFacts reads lightweight scalar item facts in queue order without decoding allowed_paths fences.
+func ReadItemFacts(r *store.Reader) ([]ItemRow, error) {
+	return readItemFacts(r, "")
 }
 
 // readItemFacts reads the item facts itemFactSelect projects for the rows where selects, in the
@@ -8033,7 +8038,7 @@ func readItemFacts(r *store.Reader, where string, args ...any) ([]ItemRow, error
 func scanItemFact(scanner interface{ Scan(...any) error }, def definition.Definition) (ItemRow, error) {
 	var row ItemRow
 	var express bool
-	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.RepairKind, &row.TrunkRepair, &row.RoadmapFile, &row.State, &row.Rank, &express, &row.DesignDoc); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.RepairKind, &row.TrunkRepair, &row.RoadmapFile, &row.State, &row.Rank, &express, &row.Exclusive, &row.DesignDoc); err != nil {
 		return ItemRow{}, storelog.ReadFailure(err)
 	}
 	row.StoredExpress = express

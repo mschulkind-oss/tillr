@@ -1663,6 +1663,9 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			}
 		}
 		if work.Examiner != nil {
+			if !ev.OwnerDead(work.Examiner) {
+				continue
+			}
 			if ev.OwnerDead(work.Examiner) {
 				// An examination is claimed only for a run that has ended, so the run face
 				// is the one process that can still own this lease (a continuation resuming
@@ -1696,6 +1699,9 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 							}
 						}
 					}
+				}
+				if work.Examining {
+					continue
 				}
 			}
 		}

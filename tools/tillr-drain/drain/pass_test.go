@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -609,4 +610,30 @@ func seedRunRecordFiles(t *testing.T, root, laneDir, runID, sessionID, baseSHA s
 
 func ownedTransitionTimeoutDiagnostic() string {
 	return procguard.OwnedTransitionTimeoutDiagnostic()
+}
+
+func TestApplyPlanRecordedHonorsCanceledContext(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	d := pendingForTest(t, f, c.ItemID).Decision
+	d.Action = ActionDispatch
+	if d.RunRequest == nil {
+		d.RunRequest = &run.Request{RunID: "run-canceled", ItemID: c.ItemID, LaneID: c.LaneID}
+	}
+	before := eventCount(t, f.storePath)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	ok, _, err := l.applyPlanRecorded(ctx, plannedApplication{decision: d}, nil, l.cfg.Now(), new(string))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("applyPlanRecorded err = %v, want context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), "recording dispatch decline") {
+		t.Fatalf("canceled context still attempted recordDispatchDecline: %v", err)
+	}
+	if ok {
+		t.Fatal("applyPlanRecorded returned ok=true on canceled context")
+	}
+	if after := eventCount(t, f.storePath); after != before {
+		t.Fatalf("canceled context wrote %d events, want 0", after-before)
+	}
 }
