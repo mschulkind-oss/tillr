@@ -56,7 +56,7 @@ func ShimGitMain(args []string) int {
 		if !live {
 			return cfg.forwardWith(realGit, args)
 		}
-		if rule, why, remedy, hit, refused := cfg.judgeReadOnly(scan.sub, scan.rest); refused {
+		if rule, why, remedy, hit, refused := cfg.judgeReadOnly(scan); refused {
 			return cfg.refuse(rule, why, remedy, hit, args)
 		}
 		return cfg.forwardWith(realGit, args)
@@ -1057,11 +1057,36 @@ func (c shimGitConfig) roDeny(sub, hit string) (string, string, string, string, 
 		hit, true
 }
 
-func (c shimGitConfig) judgeReadOnly(sub string, rest []string) (string, string, string, string, bool) {
+func (c shimGitConfig) cloneAllowedReadOnly(scan gitScanResult) bool {
+	target := cloneTargetPath(scan.global, scan.rest)
+	if target == "" || c.pathLive(target) {
+		return false
+	}
+	if c.scratchDir != "" && shimWithinPath(target, canonicalWithExistingPrefix(c.scratchDir)) {
+		return true
+	}
+	if tmp := os.Getenv("TMPDIR"); tmp != "" && shimWithinPath(target, canonicalWithExistingPrefix(tmp)) {
+		return true
+	}
+	return false
+}
+
+func (c shimGitConfig) judgeReadOnly(scan gitScanResult) (string, string, string, string, bool) {
+	sub, rest := scan.sub, scan.rest
 	if isAlwaysAllowedReadOnlyGitSub(sub) {
 		return "", "", "", "", false
 	}
 	switch sub {
+	case "clone":
+		for _, a := range rest {
+			if a == "-h" || a == "--help" {
+				return "", "", "", "", false
+			}
+		}
+		if c.cloneAllowedReadOnly(scan) {
+			return "", "", "", "", false
+		}
+		return c.roDeny(sub, "clone")
 	case "hash-object":
 		for _, a := range rest {
 			if a == "--" {

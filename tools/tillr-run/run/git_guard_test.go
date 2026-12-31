@@ -396,3 +396,54 @@ git add stray.txt && git commit -qm 'escape'
 		t.Fatalf("outer repo HEAD moved from %s to %s", before, after)
 	}
 }
+
+func TestReadOnlyJudgeAllowsScratchCloneAndRefusesLiveClone(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	ctx := context.Background()
+	dir, _, laneRoot, _, _, _ := initTrunkAndLaneFixture(t)
+	s, err := store.InitFixture(ctx, filepath.Join(dir, "fixture.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	laneDir := filepath.Join(laneRoot, "lane-1")
+	if err := os.WriteFile(filepath.Join(laneDir, run.AccessFile), []byte(run.AccessReadOnly+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	script := `set -eu
+git clone --shared --no-checkout . "$TILLR_SCRATCH_DIR/cand"
+git -C "$TILLR_SCRATCH_DIR/cand" checkout --detach HEAD
+test -f "$TILLR_SCRATCH_DIR/cand/README.txt"
+if git clone --shared --no-checkout . "./live-cand" 2>/dev/null; then
+  echo "live-clone-unexpectedly-allowed"
+  exit 1
+fi
+`
+	req := run.Request{
+		RunID:      "run-ro-clone",
+		ItemID:     "item-ro-clone",
+		LaneID:     "lane-1",
+		Seat:       "review",
+		NodeID:     "judge",
+		Access:     run.AccessReadOnly,
+		Backend:    "command",
+		WorkingDir: "worktree",
+		Command:    []string{"/bin/sh", "-c", script},
+	}
+	env, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec run.Record
+	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.ExitCode == nil || *rec.ExitCode != 0 {
+		logBytes, _ := os.ReadFile(filepath.Join(laneDir, req.RunID+".log"))
+		t.Fatalf("read-only scratch clone failed (exit=%v):\n%s", rec.ExitCode, logBytes)
+	}
+}
