@@ -107,6 +107,21 @@ also overrides the survey model; `TILLR_BENCH_MODEL_REVIEW` configures the
 independent reviewer. Keep the effective settings fixed and record them with
 the benchmark. The executable digests do not pin environment overrides.
 
+Run seats default to 180 seconds for design, 180 seconds for build and tricky,
+and 90 seconds for spike. Override the caps with positive integer seconds in
+`TILLR_BENCH_DESIGN_TIMEOUT_SEC`, `TILLR_BENCH_BUILD_TIMEOUT_SEC`, and
+`TILLR_BENCH_SPIKE_TIMEOUT_SEC`, respectively. The run deadline can still cut
+any seat shorter.
+
+Set `TILLR_BENCH_ARCHIVE_DIR` to a fresh directory outside the replay worktrees
+to keep raw Pi sessions, prompts, answers, process logs, seat timing and exit
+status, diffs, and proof commands and output. Run seats are under
+`<run_id>/<number>-<role>/`, surveys under `<run_id>/survey/`, and cold-fit seats
+under `cold-fit/` (before run IDs are assigned). The reviewer keeps its session
+and answer under `reviews/<review_id>/`, using `TILLR_BENCH_REVIEW_ARCHIVE_DIR`
+if set and otherwise `TILLR_BENCH_ARCHIVE_DIR`. These artifacts may contain
+private task data; keep them separate from shared benchmark reports.
+
 The Go runner uses the case's `admission.proof_cmd` when present. Otherwise set
 `TILLR_BENCH_PROOF_CMD` to a JSON array of executable and arguments, such as
 `["go", "test", "-count=1", "-json", "./example"]`. There is no implicit shell.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const piUsage = `{"type":"message","message":{"role":"assistant","stopReason":"stop","usage":{"input":10,"output":2,"cacheRead":3,"cacheWrite":4,"totalTokens":19,"cost":{"total":0.125}}}}`
@@ -77,7 +78,7 @@ func TestPiSeatProviderErrorWithExitZero(t *testing.T) {
 cp "$PI_ERROR_FIXTURE" "$session/provider.jsonl"
 exit 0
 `)}
-	r := a.piSeat(t.Context(), t.TempDir(), "github-copilot/mai-code-2", "", "test prompt")
+	r := a.piSeat(t.Context(), t.TempDir(), "github-copilot/mai-code-2", "", "test prompt", "")
 	if !errors.Is(r.err, ErrPiProvider) || r.timedOut || r.session.StopReason != "error" {
 		t.Fatalf("provider failure = %+v", r)
 	}
@@ -110,7 +111,7 @@ cat > "$session/run.jsonl" <<'END'
 {"type":"message"
 END
 exit 124
-`), ProofCmd: []string{"grep", "-qx", "pass", "value"}}
+`), ProofCmd: []string{"grep", "-qx", "pass", "value"}, archiveDir: t.TempDir()}
 			in := ClosedLoopRunInput{RunID: "run-1", Root: ReplayRoot{Worktree: dir}, Model: "test/model", Limits: ClosedLoopLimits{TimeoutMS: 10000, MaxAttempts: 2, MaxTokens: 100}, Task: ClosedLoopTask{Fence: "value"}, Switch: "rung-ladder"}
 			if design {
 				in.Switch = "designer-tool-limits"
@@ -135,7 +136,128 @@ exit 124
 			if design && (obs.Proof != "missing" || *obs.Attempts != 0) || !design && (obs.Proof != "pass" || *obs.Attempts != 1) {
 				t.Fatalf("timed-out %s observation = %+v", name, obs)
 			}
+			step := filepath.Join(a.archiveDir, in.RunID, "01-"+name)
+			assertClosedLoopArtifact(t, step, "session/run.jsonl", `{"type":"message"`+"\n")
+			assertClosedLoopArtifact(t, step, "timeline.json", `"timed_out":true`)
+			assertClosedLoopArtifact(t, step, "exit", "124\n")
+			if !design {
+				assertClosedLoopArtifact(t, step, "diff.patch", "+pass\n")
+				assertClosedLoopArtifact(t, step, "proof-cmd.json", `"grep"`)
+			}
 		})
+	}
+}
+
+func TestClosedLoopRunnerArchivesSeatsAndProof(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "archive [literal]")
+	t.Setenv("TILLR_BENCH_ARCHIVE_DIR", root)
+	t.Setenv("TILLR_BENCH_PI", testPi(t, `cat >/dev/null
+if [ -f value ]; then echo pass >value; fi
+printf 'raw stdout\n'
+printf 'raw stderr\n' >&2
+cat > "$session/run.jsonl" <<'END'
+`+piUsage+`
+{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"action\":\"done\",\"summary\":\"updated value\"}"}]}}
+END
+`))
+	t.Setenv("TILLR_BENCH_PROOF_CMD", `["sh","-c","cat value; echo proof-error >&2; grep -qx pass value"]`)
+	a, err := ClosedLoopAdapterFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "value"), []byte("fail\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "value"}, {"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base"}} {
+		if _, err := git(t.Context(), dir, nil, nil, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := ClosedLoopRunInput{RunID: "run-archive", Root: ReplayRoot{Worktree: dir}, Model: "test/model", Limits: ClosedLoopLimits{TimeoutMS: 10000, MaxAttempts: 2, MaxTokens: 100}, Task: ClosedLoopTask{Fence: "value"}, Switch: "rung-ladder"}
+	serve := func(phase string, input any, output any) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"version": 1, "phase": phase, "input": input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := a.ServeRunner(t.Context(), bytes.NewReader(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		if err := DecodeClosedLoopJSON(&out, output); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var obs ClosedLoopObservation
+	serve("run", in, &obs)
+	if !obs.Converged || obs.Proof != "pass" {
+		t.Fatalf("observation = %+v", obs)
+	}
+	step := filepath.Join(root, in.RunID, "01-build")
+	for name, want := range map[string]string{
+		"session/run.jsonl": piUsage,
+		"prompt.txt":        "Implement the scoped task",
+		"answer.txt":        `{"action":"done","summary":"updated value"}`,
+		"stdout.jsonl":      "raw stdout\n",
+		"stderr.txt":        "raw stderr\n",
+		"exit":              "0\n",
+		"timeline.json":     `"timed_out":false`,
+		"diff.patch":        "+pass\n",
+		"proof-cmd.json":    `"sh","-c"`,
+		"proof-stdout.log":  "pass\n",
+		"proof-stderr.log":  "proof-error\n",
+	} {
+		assertClosedLoopArtifact(t, step, name, want)
+	}
+	var fit ClosedLoopFit
+	serve("cold-fit", ColdFitInput{Task: in.Task}, &fit)
+	fits, err := os.ReadDir(filepath.Join(root, "cold-fit"))
+	if err != nil || len(fits) != 1 {
+		t.Fatalf("cold-fit archives = %v, %v", fits, err)
+	}
+	assertClosedLoopArtifact(t, filepath.Join(root, "cold-fit", fits[0].Name()), "session/run.jsonl", piUsage)
+	var survey ClosedLoopSurvey
+	serve("survey", ClosedLoopSurveyInput{Run: in, Outcome: obs}, &survey)
+	assertClosedLoopArtifact(t, filepath.Join(root, in.RunID, "survey"), "session/run.jsonl", piUsage)
+}
+
+func assertClosedLoopArtifact(t *testing.T, dir, name, want string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil || !strings.Contains(string(raw), want) {
+		t.Fatalf("%s: got %q, %v; want %q", name, raw, err, want)
+	}
+}
+
+func TestClosedLoopAdapterSeatCapsFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name, design, build, spike string
+		want                       [3]time.Duration
+	}{
+		{"defaults", "", "", "", [3]time.Duration{180, 180, 90}},
+		{"overrides", "15", "27", "9", [3]time.Duration{15, 27, 9}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TILLR_BENCH_DESIGN_TIMEOUT_SEC", tc.design)
+			t.Setenv("TILLR_BENCH_BUILD_TIMEOUT_SEC", tc.build)
+			t.Setenv("TILLR_BENCH_SPIKE_TIMEOUT_SEC", tc.spike)
+			a, err := ClosedLoopAdapterFromEnv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for role, want := range map[string]time.Duration{"design": tc.want[0], "build": tc.want[1], "tricky": tc.want[1], "spike": tc.want[2]} {
+				if got := a.seatCap(role); got != want*time.Second {
+					t.Errorf("%s cap = %s; want %s", role, got, want*time.Second)
+				}
+			}
+		})
+	}
+	for _, bad := range []string{"0", "-1", "1.5", "9223372037"} {
+		t.Setenv("TILLR_BENCH_SPIKE_TIMEOUT_SEC", bad)
+		if _, err := ClosedLoopAdapterFromEnv(); err == nil || !strings.Contains(err.Error(), "TILLR_BENCH_SPIKE_TIMEOUT_SEC") {
+			t.Errorf("invalid spike cap %q: %v", bad, err)
+		}
 	}
 }
 
@@ -156,14 +278,21 @@ func TestClosedLoopProofCountedReference(t *testing.T) {
 }
 
 func TestClosedLoopReviewerBlindedPacket(t *testing.T) {
-	a := ClosedLoopAdapter{Pi: testPi(t, `test "${tools+x}" = ""
+	runnerRoot, reviewRoot := t.TempDir(), t.TempDir()
+	t.Setenv("TILLR_BENCH_ARCHIVE_DIR", runnerRoot)
+	t.Setenv("TILLR_BENCH_REVIEW_ARCHIVE_DIR", reviewRoot)
+	t.Setenv("TILLR_BENCH_PI", testPi(t, `test "${tools+x}" = ""
 test -z "$(ls -A)"
 prompt=$(cat)
 case "$prompt" in *opaque-identifier*) exit 42;; *example-patch*) ;; *) exit 43;; esac
 cat > "$session/review.jsonl" <<'END'
 {"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"scope\":\"in scope\",\"evidence\":\"sufficient\",\"retained_behavior\":\"verified\"}"}]}}
 END
-`)}
+`))
+	a, err := ClosedLoopAdapterFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
 	in := `{"version":1,"phase":"quality","input":{"review_id":"opaque-identifier","task":{"brief":"brief","fence":"fence"},"rubric":"rubric","patch":"example-patch","proof":"pass"}}`
 	var out bytes.Buffer
 	if err := a.ServeReviewer(t.Context(), strings.NewReader(in), &out); err != nil {
@@ -173,6 +302,21 @@ END
 	if err := DecodeClosedLoopJSON(&out, &got); err != nil || got.ReviewID != "opaque-identifier" || got.Scope != "in scope" || got.Evidence != "sufficient" || got.RetainedBehavior != "verified" {
 		t.Fatalf("review = %+v, %v", got, err)
 	}
+	assertClosedLoopArtifact(t, filepath.Join(reviewRoot, "reviews", got.ReviewID), "session/review.jsonl", "in scope")
+	assertClosedLoopArtifact(t, filepath.Join(reviewRoot, "reviews", got.ReviewID), "answer.txt", `"retained_behavior":"verified"`)
+	if _, err := os.Stat(filepath.Join(runnerRoot, "reviews")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("review wrote into runner archive or stat failed: %v", err)
+	}
+	t.Setenv("TILLR_BENCH_REVIEW_ARCHIVE_DIR", "")
+	a, err = ClosedLoopAdapterFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := a.ServeReviewer(t.Context(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	assertClosedLoopArtifact(t, filepath.Join(runnerRoot, "reviews", got.ReviewID), "session/review.jsonl", "in scope")
 	if err := a.ServeReviewer(t.Context(), strings.NewReader(strings.Replace(in, `"rubric":"rubric"`, `"rubric":"rubric","enabled":true`, 1)), &out); err == nil {
 		t.Fatal("review admitted an arm label")
 	}

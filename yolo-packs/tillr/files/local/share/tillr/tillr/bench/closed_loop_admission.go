@@ -160,6 +160,10 @@ func closedLoopProof(ctx context.Context, dir string, argv []string, counted boo
 	}
 	cmd := closedLoopProcess(ctx, dir, argv...)
 	stdout, err := cmd.Output()
+	return closedLoopProofResult(ctx, argv, counted, bytes.NewReader(stdout), err)
+}
+
+func closedLoopProofResult(ctx context.Context, argv []string, counted bool, stdout io.Reader, err error) (string, error) {
 	if ctx.Err() != nil {
 		return "missing", ctx.Err()
 	}
@@ -177,7 +181,7 @@ func closedLoopProof(ctx context.Context, dir string, argv []string, counted boo
 	if !counted {
 		return "pass", nil
 	}
-	d := json.NewDecoder(bytes.NewReader(stdout))
+	d := json.NewDecoder(stdout)
 	passed := false
 	for {
 		var event struct{ Action, Test, Output string }

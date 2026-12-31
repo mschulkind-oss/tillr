@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -227,13 +228,42 @@ type ClosedLoopFit struct {
 }
 
 type ClosedLoopAdapter struct {
-	Pi       string
-	Models   map[string]string
-	ProofCmd []string
+	Pi                           string
+	Models                       map[string]string
+	ProofCmd                     []string
+	archiveDir, reviewArchiveDir string
+	seatCaps                     map[string]time.Duration
 }
 
 func ClosedLoopAdapterFromEnv() (ClosedLoopAdapter, error) {
 	a := ClosedLoopAdapter{Pi: os.Getenv("TILLR_BENCH_PI"), Models: map[string]string{}}
+	for key, dst := range map[string]*string{
+		"TILLR_BENCH_ARCHIVE_DIR":        &a.archiveDir,
+		"TILLR_BENCH_REVIEW_ARCHIVE_DIR": &a.reviewArchiveDir,
+	} {
+		if raw := os.Getenv(key); raw != "" {
+			// Pi runs with a different working directory from the adapter.
+			absolute, err := filepath.Abs(raw)
+			if err != nil {
+				return a, fmt.Errorf("%s: %w", key, err)
+			}
+			*dst = absolute
+		}
+	}
+	if a.reviewArchiveDir == "" {
+		a.reviewArchiveDir = a.archiveDir
+	}
+	a.seatCaps = make(map[string]time.Duration)
+	for _, role := range []string{"design", "build", "spike"} {
+		key := "TILLR_BENCH_" + strings.ToUpper(role) + "_TIMEOUT_SEC"
+		if raw := os.Getenv(key); raw != "" {
+			seconds, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || seconds <= 0 || seconds > math.MaxInt64/int64(time.Second) {
+				return a, fmt.Errorf("%s must be a positive integer number of seconds representable as a duration", key)
+			}
+			a.seatCaps[role] = time.Duration(seconds) * time.Second
+		}
+	}
 	for _, role := range []string{"cold-fit", "review", "design", "tricky", "spike"} {
 		a.Models[role] = os.Getenv("TILLR_BENCH_MODEL_" + strings.ToUpper(strings.ReplaceAll(role, "-", "_")))
 	}
@@ -252,18 +282,66 @@ func (a ClosedLoopAdapter) model(role, fallback string) string {
 	return fallback
 }
 
-type piSeatResult struct {
-	session  PiSession
-	timedOut bool
-	err      error
+func (a ClosedLoopAdapter) seatCap(role string) time.Duration {
+	if role == "tricky" {
+		role = "build"
+	}
+	if cap := a.seatCaps[role]; cap != 0 {
+		return cap
+	}
+	if role == "spike" {
+		return 90 * time.Second
+	}
+	return 180 * time.Second
 }
 
-func (a ClosedLoopAdapter) piSeat(ctx context.Context, dir, model, tools, prompt string) piSeatResult {
-	ses, err := os.MkdirTemp("", "closed-loop-pi-")
-	if err != nil {
-		return piSeatResult{err: err}
+// Archive identifiers are one path component, not paths supplied by the packet.
+func closedLoopArchiveID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\\\x00")
+}
+
+func closedLoopArchiveStep(root string, parts ...string) (string, error) {
+	if root == "" {
+		return "", nil
 	}
-	defer os.RemoveAll(ses)
+	parent := filepath.Join(root, filepath.Join(parts[:len(parts)-1]...))
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return "", err
+	}
+	step := filepath.Join(parent, parts[len(parts)-1])
+	// Never overwrite evidence from an earlier invocation.
+	return step, os.Mkdir(step, 0700)
+}
+
+func writeClosedLoopArtifact(dir, name string, data []byte) error {
+	return os.WriteFile(filepath.Join(dir, name), data, 0600)
+}
+
+type piSeatResult struct {
+	session    PiSession
+	timedOut   bool
+	err        error
+	archiveErr error
+}
+
+func (a ClosedLoopAdapter) piSeat(ctx context.Context, dir, model, tools, prompt, archive string) (result piSeatResult) {
+	var ses string
+	if archive == "" {
+		var err error
+		ses, err = os.MkdirTemp("", "closed-loop-pi-")
+		if err != nil {
+			return piSeatResult{err: err}
+		}
+		defer os.RemoveAll(ses)
+	} else {
+		ses = filepath.Join(archive, "session")
+		if err := os.Mkdir(ses, 0700); err != nil {
+			return piSeatResult{archiveErr: err}
+		}
+		if err := writeClosedLoopArtifact(archive, "prompt.txt", []byte(prompt)); err != nil {
+			return piSeatResult{archiveErr: err}
+		}
+	}
 	pi := a.Pi
 	if pi == "" {
 		pi = "pi"
@@ -280,10 +358,44 @@ func (a ClosedLoopAdapter) piSeat(ctx context.Context, dir, model, tools, prompt
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "PI_CACHE_RETENTION=") })
 	}
 	cmd.Stdin = strings.NewReader(prompt)
+	if archive != "" {
+		stdout, err := os.OpenFile(filepath.Join(archive, "stdout.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+		if err != nil {
+			return piSeatResult{archiveErr: err}
+		}
+		defer func() { result.archiveErr = errors.Join(result.archiveErr, stdout.Close()) }()
+		stderr, err := os.OpenFile(filepath.Join(archive, "stderr.txt"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+		if err != nil {
+			return piSeatResult{archiveErr: err}
+		}
+		defer func() { result.archiveErr = errors.Join(result.archiveErr, stderr.Close()) }()
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+	}
+	started := time.Now().UTC()
 	runErr := cmd.Run()
+	finished := time.Now().UTC()
 	var exit *exec.ExitError
 	timedOut := ctx.Err() == context.DeadlineExceeded || errors.As(runErr, &exit) && exit.ExitCode() == 124
-	files, err := filepath.Glob(filepath.Join(ses, "*.jsonl"))
+	if archive != "" {
+		defer func() {
+			timeline, err := json.Marshal(struct {
+				StartedAt  time.Time `json:"started_at"`
+				FinishedAt time.Time `json:"finished_at"`
+				TimedOut   bool      `json:"timed_out"`
+			}{started, finished, timedOut})
+			result.archiveErr = errors.Join(err,
+				writeClosedLoopArtifact(archive, "answer.txt", []byte(result.session.Text)),
+				writeClosedLoopArtifact(archive, "exit", []byte(strconv.Itoa(cmd.ProcessState.ExitCode())+"\n")),
+				writeClosedLoopArtifact(archive, "timeline.json", timeline))
+		}()
+	}
+	entries, err := os.ReadDir(ses)
+	var files []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jsonl") {
+			files = append(files, filepath.Join(ses, entry.Name()))
+		}
+	}
 	if err != nil || len(files) != 1 {
 		if timedOut {
 			return piSeatResult{timedOut: true}
@@ -320,7 +432,20 @@ func (a ClosedLoopAdapter) ServeRunner(ctx context.Context, in io.Reader, out io
 			if err := DecodeClosedLoopJSON(bytes.NewReader(raw), &input); err != nil {
 				return nil, err
 			}
-			text, err := a.readOnlyReply(ctx, "cold-fit", "github-copilot/claude-haiku-5.5", "Classify the contract fit from this packet only in one sentence.", input)
+			var archive string
+			if a.archiveDir != "" {
+				// Cold-fit is case-level and the protocol has no run ID yet.
+				parent := filepath.Join(a.archiveDir, "cold-fit")
+				if err := os.MkdirAll(parent, 0700); err != nil {
+					return nil, err
+				}
+				var err error
+				archive, err = os.MkdirTemp(parent, "fit-")
+				if err != nil {
+					return nil, err
+				}
+			}
+			text, err := a.readOnlyReply(ctx, "cold-fit", "github-copilot/claude-haiku-5.5", "Classify the contract fit from this packet only in one sentence.", input, archive)
 			return ClosedLoopFit{Fit: text}, err
 		case "run":
 			var input ClosedLoopRunInput
@@ -337,7 +462,14 @@ func (a ClosedLoopAdapter) ServeRunner(ctx context.Context, in io.Reader, out io
 				Contract string
 				Outcome  ClosedLoopObservation
 			}{input.Run.Contract, input.Outcome}
-			text, err := a.readOnlyReply(ctx, "cold-fit", input.Run.Model, "What was useful, awkward or missing in the seat contract? Do not revise the outcome.", packet)
+			if err := a.checkArchiveRunID(input.Run.RunID); err != nil {
+				return nil, err
+			}
+			archive, err := closedLoopArchiveStep(a.archiveDir, input.Run.RunID, "survey")
+			if err != nil {
+				return nil, err
+			}
+			text, err := a.readOnlyReply(ctx, "cold-fit", input.Run.Model, "What was useful, awkward or missing in the seat contract? Do not revise the outcome.", packet, archive)
 			return ClosedLoopSurvey{RunID: input.Run.RunID, Text: text}, err
 		default:
 			return nil, fmt.Errorf("unsupported runner phase %q", phase)
@@ -359,7 +491,14 @@ func (a ClosedLoopAdapter) ServeReviewer(ctx context.Context, in io.Reader, out 
 			Task                 ClosedLoopTask
 			Rubric, Patch, Proof string
 		}{input.Task, input.Rubric, input.Patch, input.Proof}
-		text, err := a.readOnlyReply(ctx, "review", "github-copilot/gpt-6.2-sol", "Independently grade only this evidence. Return JSON only: three nonempty strings, scope, evidence, retained_behavior.", packet)
+		if a.reviewArchiveDir != "" && !closedLoopArchiveID(input.ReviewID) {
+			return nil, fmt.Errorf("invalid review archive ID %q", input.ReviewID)
+		}
+		archive, err := closedLoopArchiveStep(a.reviewArchiveDir, "reviews", input.ReviewID)
+		if err != nil {
+			return nil, err
+		}
+		text, err := a.readOnlyReply(ctx, "review", "github-copilot/gpt-6.2-sol", "Independently grade only this evidence. Return JSON only: three nonempty strings, scope, evidence, retained_behavior.", packet, archive)
 		if err != nil {
 			return nil, err
 		}
@@ -396,7 +535,7 @@ func serveClosedLoopAdapter(in io.Reader, out io.Writer, handle func(string, jso
 	return json.NewEncoder(out).Encode(response)
 }
 
-func (a ClosedLoopAdapter) readOnlyReply(ctx context.Context, role, model, prompt string, packet any) (string, error) {
+func (a ClosedLoopAdapter) readOnlyReply(ctx context.Context, role, model, prompt string, packet any, archive string) (string, error) {
 	dir, err := os.MkdirTemp("", "closed-loop-readonly-")
 	if err != nil {
 		return "", err
@@ -408,7 +547,16 @@ func (a ClosedLoopAdapter) readOnlyReply(ctx context.Context, role, model, promp
 	}
 	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
-	r := a.piSeat(ctx, dir, a.model(role, model), "", prompt+"\n"+string(raw))
+	r := a.piSeat(ctx, dir, a.model(role, model), "", prompt+"\n"+string(raw), archive)
+	if r.archiveErr != nil {
+		return "", r.archiveErr
+	}
+	if archive != "" && role != "review" {
+		// Cold-fit and survey run without tools in an empty directory.
+		if err := writeClosedLoopArtifact(archive, "diff.patch", nil); err != nil {
+			return "", err
+		}
+	}
 	if r.err != nil {
 		return "", r.err
 	}
@@ -455,8 +603,46 @@ func parseSeatAction(text string) (seatAction, error) {
 	return action, nil
 }
 
+func archiveClosedLoopProof(ctx context.Context, dir string, argv []string, counted bool, archive string) (verdict string, archiveErr error) {
+	raw, err := json.Marshal(argv)
+	if err != nil {
+		return "missing", err
+	}
+	if err := writeClosedLoopArtifact(archive, "proof-cmd.json", raw); err != nil {
+		return "missing", err
+	}
+	stdout, err := os.OpenFile(filepath.Join(archive, "proof-stdout.log"), os.O_CREATE|os.O_RDWR|os.O_EXCL, 0600)
+	if err != nil {
+		return "missing", err
+	}
+	defer func() { archiveErr = errors.Join(archiveErr, stdout.Close()) }()
+	stderr, err := os.OpenFile(filepath.Join(archive, "proof-stderr.log"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		return "missing", err
+	}
+	defer func() { archiveErr = errors.Join(archiveErr, stderr.Close()) }()
+	cmd := closedLoopProcess(ctx, dir, argv...)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	runErr := cmd.Run()
+	if _, err := stdout.Seek(0, io.SeekStart); err != nil {
+		return "missing", err
+	}
+	verdict, _ = closedLoopProofResult(ctx, argv, counted, stdout, runErr)
+	return verdict, nil
+}
+
+func (a ClosedLoopAdapter) checkArchiveRunID(id string) error {
+	if a.archiveDir != "" && (!closedLoopArchiveID(id) || id == "reviews" || id == "cold-fit") {
+		return fmt.Errorf("invalid runner archive ID %q", id)
+	}
+	return nil
+}
+
 func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (ClosedLoopObservation, error) {
 	out := ClosedLoopObservation{RunID: in.RunID, Proof: "missing", Candidates: []ConsultationCandidate{}}
+	if err := a.checkArchiveRunID(in.RunID); err != nil {
+		return out, err
+	}
 	proofCmd := in.ProofCmd
 	if len(proofCmd) == 0 {
 		proofCmd = a.ProofCmd
@@ -492,17 +678,42 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 	var knownTokens, knownCost, incomplete bool
 	writable := "read,bash,edit,write"
 	elapsed := func() int64 { return min(time.Since(start).Milliseconds(), in.Limits.TimeoutMS) }
-	seat := func(role, tools, dir, task string, cap time.Duration) (seatAction, bool) {
+	var stepNumber int
+	nextStep := func(role string) (string, error) {
+		stepNumber++
+		return closedLoopArchiveStep(a.archiveDir, in.RunID, fmt.Sprintf("%02d-%s", stepNumber, role))
+	}
+	seat := func(role, tools, dir, task string, step *string) (seatAction, bool, error) {
 		if out.InvalidOutput || out.SeatTimeout || ctx.Err() != nil || tokens >= in.Limits.MaxTokens {
-			return seatAction{}, false
+			return seatAction{}, false, nil
 		}
 		if seatWindow.Err() != nil {
 			out.SeatTimeout = true
-			return seatAction{}, false
+			return seatAction{}, false, nil
 		}
-		sctx, stop := context.WithTimeout(seatWindow, cap)
-		r := a.piSeat(sctx, dir, a.model(role, in.Model), tools, intro+task+finish)
+		if *step == "" {
+			var err error
+			*step, err = nextStep(role)
+			if err != nil {
+				return seatAction{}, false, err
+			}
+		}
+		sctx, stop := context.WithTimeout(seatWindow, a.seatCap(role))
+		r := a.piSeat(sctx, dir, a.model(role, in.Model), tools, intro+task+finish, *step)
 		stop()
+		if r.archiveErr != nil {
+			return seatAction{}, true, r.archiveErr
+		}
+		if *step != "" {
+			// Capture edits even if Pi timed out, or the edits are out of fence.
+			patch, _, err := closedLoopWorktreePatch(ctx, dir, head, "*")
+			if err != nil {
+				return seatAction{}, true, err
+			}
+			if err := writeClosedLoopArtifact(*step, "diff.patch", patch); err != nil {
+				return seatAction{}, true, err
+			}
+		}
 		tokens += min(r.session.TotalTokens, math.MaxInt64-tokens)
 		cost = min(cost+r.session.CostUSD, math.MaxFloat64)
 		knownTokens = knownTokens || r.session.hasTokens
@@ -510,16 +721,16 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 		incomplete = incomplete || r.timedOut || r.err != nil || r.session.incomplete || !r.session.hasTokens || !r.session.hasCost
 		if r.timedOut {
 			out.SeatTimeout = true
-			return seatAction{}, true
+			return seatAction{}, true, nil
 		}
 		if r.err != nil {
 			out.InvalidOutput = true
-			return seatAction{}, true
+			return seatAction{}, true, nil
 		}
 		action, err := parseSeatAction(r.session.Text)
 		if err != nil {
 			out.InvalidOutput = true
-			return seatAction{}, true
+			return seatAction{}, true, nil
 		}
 		if action.Action == "question" || action.Action == "cord" {
 			rank := len(out.Candidates) + 1
@@ -531,21 +742,25 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 				out.InvalidOutput = true
 			}
 		}
-		return action, true
+		return action, true, nil
 	}
-	proof := func(dir string) string {
+	proof := func(dir, archive string) (string, error) {
 		pctx, stop := context.WithTimeout(ctx, 90*time.Second)
 		defer stop()
-		verdict, _ := closedLoopProof(pctx, dir, proofCmd, in.GoTestJSON)
-		return verdict
+		if archive == "" {
+			verdict, _ := closedLoopProof(pctx, dir, proofCmd, in.GoTestJSON)
+			return verdict, nil
+		}
+		return archiveClosedLoopProof(pctx, dir, proofCmd, in.GoTestJSON, archive)
 	}
 	attempt := func(role, dir, task string) ([]byte, bool, error) {
 		if n >= in.Limits.MaxAttempts {
 			return nil, false, nil
 		}
-		action, launched := seat(role, writable, dir, "Implement the scoped task. "+task, 83*time.Second)
-		if !launched {
-			return nil, false, nil
+		var step string
+		action, launched, err := seat(role, writable, dir, "Implement the scoped task. "+task, &step)
+		if err != nil || !launched {
+			return nil, launched, err
 		}
 		n++
 		if out.InvalidOutput {
@@ -560,7 +775,10 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 			out.InvalidOutput = true
 			return nil, true, nil
 		}
-		out.Proof = proof(dir)
+		out.Proof, err = proof(dir, step)
+		if err != nil {
+			return nil, true, err
+		}
 		if out.Proof == "pass" && len(patch) == 0 {
 			out.Proof = "missing"
 		}
@@ -596,10 +814,24 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 		var findings string
 		err := worktree(func(dir string) error {
 			verdict := "missing"
+			var step string
 			if measure {
-				verdict = proof(dir)
+				var err error
+				if a.archiveDir != "" {
+					step, err = nextStep("spike")
+					if err != nil {
+						return err
+					}
+				}
+				verdict, err = proof(dir, step)
+				if err != nil {
+					return err
+				}
 			}
-			action, launched := seat("spike", "read", dir, "Inspect probable fix and preservation risks; do not edit. "+hint+" Baseline proof: "+verdict, 45*time.Second)
+			action, launched, err := seat("spike", "read", dir, "Inspect probable fix and preservation risks; do not edit. "+hint+" Baseline proof: "+verdict, &step)
+			if err != nil {
+				return err
+			}
 			if action.Action == "done" || action.Action == "spike" {
 				findings = action.Summary
 			}
@@ -625,7 +857,10 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 				return out, err
 			}
 		case "forced-split":
-			action, _ := seat("design", "read", where, hint+"Return action split and one actionable child slice, not implementation.", 60*time.Second)
+			action, _, err := seat("design", "read", where, hint+"Return action split and one actionable child slice, not implementation.", new(string))
+			if err != nil {
+				return out, err
+			}
 			if action.Action == "split" {
 				_ = plan(action)
 				err := worktree(func(dir string) error {
@@ -651,7 +886,10 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 				return out, err
 			}
 			if findings != "" {
-				action, launched := seat("design", "read", where, hint+"Use the spike findings to specify the next bounded step, not implementation. "+findings, 60*time.Second)
+				action, launched, err := seat("design", "read", where, hint+"Use the spike findings to specify the next bounded step, not implementation. "+findings, new(string))
+				if err != nil {
+					return out, err
+				}
 				if launched {
 					n++
 				}
@@ -678,7 +916,10 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 			if in.Enabled {
 				tools = "read"
 			}
-			action, launched := seat("design", tools, where, "Inspect and return a concise implementation plan in summary; do not implement.", 60*time.Second)
+			action, launched, err := seat("design", tools, where, "Inspect and return a concise implementation plan in summary; do not implement.", new(string))
+			if err != nil {
+				return out, err
+			}
 			if launched {
 				_, fenced, err := closedLoopWorktreePatch(ctx, where, head, in.Task.Fence)
 				if err != nil {
@@ -712,7 +953,10 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 			}
 		}
 		if ladder && n == 3 && !out.Converged {
-			action, _ := seat("design", "read", where, "Build/build/tricky attempts failed; return a single split or spike proposal, not implementation.", 45*time.Second)
+			action, _, err := seat("design", "read", where, "Build/build/tricky attempts failed; return a single split or spike proposal, not implementation.", new(string))
+			if err != nil {
+				return out, err
+			}
 			if action.Action == "spike" {
 				t := elapsed()
 				out.ChangedPlanMS = &t
