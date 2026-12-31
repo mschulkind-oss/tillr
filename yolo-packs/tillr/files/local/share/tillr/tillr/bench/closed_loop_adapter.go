@@ -41,7 +41,7 @@ func ParsePiSessionJSONL(r io.Reader) (PiSession, error) {
 				Type    string
 				Message struct {
 					Role, StopReason string
-					Content          []struct{ Type, Text string }
+					Content          json.RawMessage
 					Usage            *struct {
 						Input, Output, CacheRead, CacheWrite int64
 						TotalTokens                          *int64
@@ -55,13 +55,11 @@ func ParsePiSessionJSONL(r io.Reader) (PiSession, error) {
 			if entry.Type == "message" && entry.Message.Role == "assistant" {
 				msg := entry.Message
 				session.StopReason = msg.StopReason
-				var text strings.Builder
-				for _, c := range msg.Content {
-					if c.Type == "text" {
-						text.WriteString(c.Text)
-					}
+				text, decodeErr := decodePiAssistantContent(msg.Content)
+				if decodeErr != nil {
+					return session, fmt.Errorf("invalid Pi assistant content: %w", decodeErr)
 				}
-				session.Text = text.String()
+				session.Text = text
 				u := msg.Usage
 				// Provider error/abort records can carry a fabricated all-zero usage.
 				if u == nil || (msg.StopReason == "error" || msg.StopReason == "aborted") &&
@@ -113,6 +111,36 @@ func ParsePiSessionJSONL(r io.Reader) (PiSession, error) {
 		return session, ErrPiProvider
 	}
 	return session, nil
+}
+
+func decodePiAssistantContent(content json.RawMessage) (string, error) {
+	if len(content) == 0 {
+		return "", nil
+	}
+	if content[0] == '"' {
+		var text string
+		err := json.Unmarshal(content, &text)
+		return text, err
+	}
+	var blocks []struct {
+		Type string
+		Text json.RawMessage
+	}
+	if err := json.Unmarshal(content, &blocks); err != nil {
+		return "", err
+	}
+	var text strings.Builder
+	for _, block := range blocks {
+		if block.Type != "text" || len(block.Text) == 0 {
+			continue
+		}
+		var part string
+		if err := json.Unmarshal(block.Text, &part); err != nil {
+			return "", err
+		}
+		text.WriteString(part)
+	}
+	return text.String(), nil
 }
 
 // ExtractStructuredAction accepts a JSON object or a fenced JSON object in prose.

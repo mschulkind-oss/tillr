@@ -22,6 +22,39 @@ func TestParsePiSessionJSONL(t *testing.T) {
 	}
 }
 
+func TestParsePiSessionJSONLMessageShapes(t *testing.T) {
+	const transcript = `{"type":"session","version":3,"id":"session-1"}
+{"type":"model_change","provider":"github-copilot","modelId":"test-model"}
+{"type":"thinking_level_change","thinkingLevel":"low"}
+{"type":"message","message":{"role":"system","content":"System instructions"}}
+{"type":"message","message":{"role":"user","content":"Read the file"}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Private thought"},{"type":"text","text":"Reading "},{"type":"toolCall","id":"call-1","name":"read","arguments":{"path":"file.txt"}},{"type":"text","text":"the file"}],"stopReason":"toolUse","usage":{"input":10,"output":2,"cacheRead":3,"cacheWrite":4,"totalTokens":19,"cost":{"total":0.125}}}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"call-1","content":[{"type":"text","text":"File contents"}],"isError":false}}
+{"type":"custom","customType":"metadata","data":{}}
+`
+	const plain = `{"type":"message","message":{"role":"assistant","content":"Done","stopReason":"stop","usage":{"input":1,"output":1,"totalTokens":2,"cost":{"total":0.125}}}}`
+	const providerError = `{"type":"message","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"HTTP 400","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"total":0}}}}`
+	for _, tc := range []struct {
+		name, suffix, text, stopReason string
+		tokens                         int64
+		cost                           float64
+		wantErr                        error
+	}{
+		{"blocks", "", "Reading the file", "toolUse", 19, 0.125, nil},
+		{"plain string", plain, "Done", "stop", 21, 0.25, nil},
+		{"provider error", providerError, "", "error", 19, 0.125, ErrPiProvider},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParsePiSessionJSONL(strings.NewReader(transcript + tc.suffix))
+			if !errors.Is(err, tc.wantErr) || got.Text != tc.text || got.StopReason != tc.stopReason ||
+				got.TotalTokens != tc.tokens || got.CostUSD != tc.cost || got.incomplete != (tc.wantErr != nil) {
+				t.Fatalf("session = %+v, %v; want text %q, stop reason %q, %d tokens, cost %g, error %v",
+					got, err, tc.text, tc.stopReason, tc.tokens, tc.cost, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestExtractStructuredAction(t *testing.T) {
 	exact, err := os.ReadFile("testdata/run-9-question.txt")
 	if err != nil {
