@@ -539,8 +539,19 @@ runLoaded:
 		if judged || class != AttemptUnjudged {
 			return Retry{}, Usagef("--acknowledge %s names a run a wall did not cut short: %q. The accepted command: %s", RetryAckUnjudged, req.RunID, retryCommand(req.ItemID, req.RunID, acceptedAck(judged, gateFailed, class)))
 		}
+	case RetryAckCommandFixed:
+		var hasCommandEpisode bool
+		if epErr := tx.Reader().QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM recovery_episodes WHERE item_id=? AND slot=? AND generation=(SELECT generation FROM items WHERE item_id=?))`,
+			req.ItemID, commandPreflightSlot, req.ItemID,
+		).Scan(&hasCommandEpisode); epErr != nil {
+			return Retry{}, readFailure(epErr)
+		}
+		if !hasCommandEpisode {
+			return Retry{}, Usagef("--acknowledge %s names a run with no command-preflight recovery episode: %q. The accepted command: %s", RetryAckCommandFixed, req.RunID, retryCommand(req.ItemID, req.RunID, acceptedAck(judged, gateFailed, class)))
+		}
 	default:
-		return Retry{}, Usagef("--acknowledge %q is not an outcome: want %q or %q. The accepted command: %s", req.Acknowledge, RetryAckGateFailed, RetryAckUnjudged, retryCommand(req.ItemID, req.RunID, acceptedAck(judged, gateFailed, class)))
+		return Retry{}, Usagef("--acknowledge %q is not an outcome: want %q, %q, or %q. The accepted command: %s", req.Acknowledge, RetryAckGateFailed, RetryAckUnjudged, RetryAckCommandFixed, retryCommand(req.ItemID, req.RunID, acceptedAck(judged, gateFailed, class)))
 	}
 	if gateFailed && req.Acknowledge != RetryAckGateFailed {
 		return Retry{}, Usagef("run %q was judged by the gate: a judged candidate is not retryable by link. An operator who has read the verdict acknowledges it: %s", req.RunID, retryCommand(req.ItemID, req.RunID, RetryAckGateFailed))

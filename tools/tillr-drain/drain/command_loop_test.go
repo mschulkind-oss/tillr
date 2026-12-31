@@ -662,7 +662,7 @@ func TestPilotCommandPreflight(t *testing.T) {
 					t.Fatalf("episodes=%d actions=%d outcome=%q want=%q", n, actions, outcome, want)
 				}
 				_, err := AuthorizeRetry(t.Context(), tx, RetryRequest{Root: f.root, ItemID: "item-a", RunID: runID, By: "operator", Why: "retry", At: l.cfg.Now()})
-				if err == nil || !strings.Contains(err.Error(), "passing read-only preflight") {
+				if err == nil || !strings.Contains(err.Error(), "passing read-only preflight") || !strings.Contains(err.Error(), "--acknowledge command-fixed") {
 					t.Fatalf("retry preflight: %v", err)
 				}
 				return nil
@@ -672,4 +672,76 @@ func TestPilotCommandPreflight(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCommandRetryPreflightAllowsAcknowledgeAndSkipsStaleEpisode(t *testing.T) {
+	f, l, _ := judgeRouteFixture(t, "pass")
+	now := l.cfg.Now()
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		rec := run.Record{
+			RunID:      "run-item-a-a6-n2",
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Backend:    "command",
+			State:      run.StateExited,
+			ExitCode:   countPtr(1),
+			StartedAt:  now.Format(time.RFC3339),
+			FinishedAt: now.Format(time.RFC3339),
+		}
+		if err := applyTerminal(tx, rec); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,refused_run_id,slot,cause,state,outcome,action_count,created_at,updated_at)
+ VALUES('ep-1','item-a','item-a',0,'run-item-a-a6-n2','command-preflight','command-fault','awaiting','command-failure-unproved',1,?,?)`,
+			now.UnixMilli(), now.UnixMilli())
+		return err
+	})
+
+	// 1. Retrying the refused run without --acknowledge refuses and names --acknowledge command-fixed.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(t.Context(), tx, RetryRequest{
+			Root: f.root, ItemID: "item-a", RunID: "run-item-a-a6-n2",
+			By: "operator", Why: "retry", At: now.Add(time.Second),
+		})
+		if err == nil || !strings.Contains(err.Error(), "passing read-only preflight") || !strings.Contains(err.Error(), "--acknowledge command-fixed") {
+			t.Fatalf("expected preflight refusal naming --acknowledge command-fixed, got: %v", err)
+		}
+		return nil
+	})
+
+	// 2. Retrying the refused run with Acknowledge: RetryAckCommandFixed succeeds.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := AuthorizeRetry(t.Context(), tx, RetryRequest{
+			Root: f.root, ItemID: "item-a", RunID: "run-item-a-a6-n2",
+			By: "operator", Why: "fixed on trunk", Acknowledge: RetryAckCommandFixed, At: now.Add(2 * time.Second),
+		}); err != nil {
+			t.Fatalf("AuthorizeRetry with RetryAckCommandFixed failed: %v", err)
+		}
+		return nil
+	})
+
+	// 3. Retrying a later attempt (a7 when the episode was a6-n2) is not blocked by the stale episode.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		rec := run.Record{
+			RunID:      "run-item-a-a7-n1",
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Backend:    "command",
+			State:      run.StateExited,
+			ExitCode:   countPtr(1),
+			StartedAt:  now.Add(3 * time.Second).Format(time.RFC3339),
+			FinishedAt: now.Add(3 * time.Second).Format(time.RFC3339),
+		}
+		if err := applyTerminal(tx, rec); err != nil {
+			return err
+		}
+		if _, err := AuthorizeRetry(t.Context(), tx, RetryRequest{
+			Root: f.root, ItemID: "item-a", RunID: "run-item-a-a7-n1",
+			By: "operator", Why: "retry later attempt", At: now.Add(4 * time.Second),
+		}); err != nil {
+			t.Fatalf("AuthorizeRetry on later attempt a7 blocked by stale a6-n2 episode: %v", err)
+		}
+		return nil
+	})
 }

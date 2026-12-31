@@ -65,12 +65,13 @@ const (
 	ActionSettle                 = runhistory.ActionSettle
 	ActionJudge                  = runhistory.ActionJudge
 
-	RetryKind          = runhistory.RetryKind
-	RetryAckKind       = runhistory.RetryAckKind
-	DesignRetryKind    = runhistory.DesignRetryKind
-	StageRetryKind     = runhistory.StageRetryKind
-	RetryAckGateFailed = runhistory.RetryAckGateFailed
-	RetryAckUnjudged   = runhistory.RetryAckUnjudged
+	RetryKind            = runhistory.RetryKind
+	RetryAckKind         = runhistory.RetryAckKind
+	DesignRetryKind      = runhistory.DesignRetryKind
+	StageRetryKind       = runhistory.StageRetryKind
+	RetryAckGateFailed   = runhistory.RetryAckGateFailed
+	RetryAckUnjudged     = runhistory.RetryAckUnjudged
+	RetryAckCommandFixed = runhistory.RetryAckCommandFixed
 
 	inputRecordedKind = runhistory.InputRecordedKind
 

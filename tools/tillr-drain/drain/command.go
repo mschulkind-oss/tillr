@@ -261,6 +261,16 @@ func requireCommandRetryPreflight(r *store.Reader, req RetryRequest) error {
 	if err != nil {
 		return err
 	}
+	if req.RunID != runID {
+		reqAtt := attemptFromRunID(req.ItemID, req.RunID)
+		epAtt := attemptFromRunID(req.ItemID, runID)
+		if reqAtt > 0 && epAtt > 0 && reqAtt > epAtt {
+			return nil
+		}
+	}
+	if req.Acknowledge == RetryAckCommandFixed {
+		return nil
+	}
 	_, d, _, ok, err := readStartedWorkForRun(r, runID)
 	if err != nil {
 		return err
@@ -271,5 +281,5 @@ func requireCommandRetryPreflight(r *store.Reader, req RetryRequest) error {
 		commandPreflight(req.Root, req.Root, d, commandUsesPrecondition(d)) == "" {
 		return nil
 	}
-	return Usagef("command recovery for %q needs a passing read-only preflight for run %s", req.ItemID, runID)
+	return Usagef("command recovery for %q needs a passing read-only preflight for run %s; if you repaired the prerequisite on trunk, pass --acknowledge %s: %s", req.ItemID, runID, RetryAckCommandFixed, retryCommand(req.ItemID, req.RunID, RetryAckCommandFixed))
 }

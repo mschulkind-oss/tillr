@@ -59,6 +59,9 @@ const (
 	// RetryAckUnjudged acknowledges a run a wall cut short: no judge saw it, and the
 	// operator has inspected the tree and is re-dispatching it anyway.
 	RetryAckUnjudged = "unjudged"
+	// RetryAckCommandFixed acknowledges a command-preflight hold after the
+	// operator repaired the prerequisite on trunk.
+	RetryAckCommandFixed = "command-fixed"
 )
 
 type RetryAckPayload struct {
