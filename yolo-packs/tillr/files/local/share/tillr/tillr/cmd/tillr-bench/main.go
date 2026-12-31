@@ -20,6 +20,8 @@ const usage = `usage:
   tillr-bench closed-loop --manifest <file> --check
   tillr-bench closed-loop --manifest <file> --runner <path> --reviewer <path> [--scratch <dir>] [--store-bin <path>]
   tillr-bench closed-loop --report <file> --owner-review <file>
+
+Go adapters for --runner and --reviewer: tillr-bench-runner, tillr-bench-reviewer.
 `
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }
@@ -166,7 +168,7 @@ func closedLoop(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	fs := flag.NewFlagSet("closed-loop", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	manifest := fs.String("manifest", "", "versioned paired manifest")
-	check := fs.Bool("check", false, "verify frozen inputs without running any adapter")
+	check := fs.Bool("check", false, "verify frozen inputs and configured fixture controls without running any adapter")
 	runner := fs.String("runner", "", "trusted offline runner executable")
 	reviewer := fs.String("reviewer", "", "independent offline reviewer executable")
 	scratch := fs.String("scratch", "", "parent directory for disposable replay roots")
@@ -198,6 +200,9 @@ func closedLoop(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return fail(err)
 		}
 		if *check {
+			if err := plan.VerifyAdmission(ctx); err != nil {
+				return fail(err)
+			}
 			inputs := plan.CheckpointInputs()
 			status := "frozen inputs verified"
 			if len(inputs) != 0 {

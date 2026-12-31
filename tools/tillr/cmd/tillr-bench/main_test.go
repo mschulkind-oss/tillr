@@ -201,3 +201,74 @@ func storeBin(t *testing.T) string {
 	}
 	return storePath
 }
+
+func TestClosedLoopCheckFixtureAdmission(t *testing.T) {
+	gitIdentity(t)
+	records, repo := t.TempDir(), t.TempDir()
+	inputs := filepath.Join(records, "fixture", "inputs")
+	if err := os.MkdirAll(inputs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s (%v)", args, out, err)
+		}
+		return string(out)
+	}
+	write := func(dir, file, contents string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "base")
+	write(repo, "value", "base\n")
+	git("add", "value")
+	git("commit", "-qm", "base")
+	base := strings.TrimSpace(git("rev-parse", "HEAD"))
+	git("bundle", "create", filepath.Join(inputs, "repo.bundle"), "base")
+	write(inputs, "base_sha", base+"\n")
+	write(inputs, "brief.md", "Make the proof pass.\n")
+	write(inputs, "fence.txt", "value\n")
+	write(repo, "value", "pass\n")
+	write(inputs, "reference.patch", git("diff"))
+	write(repo, "value", "negative\n")
+	write(inputs, "negative.patch", git("diff"))
+	m := bench.ClosedLoopManifest{Version: 1, Records: records, ContractID: "test", Contract: "contract", Model: "model", RunnerID: strings.Repeat("a", 64), ReviewerID: strings.Repeat("b", 64),
+		Limits: bench.ClosedLoopLimits{TimeoutMS: 10000, MaxAttempts: 1, MaxTokens: 100}, SampleRule: "one fixture", Rubric: "passing proof",
+		Cases: []bench.ClosedLoopCase{{ID: "fixture", Project: "test", BaseSHA: base}}, Comparisons: []bench.ClosedLoopComparison{{Switch: "spikes", ControlPolicy: "off", TreatmentPolicy: "on"}}, Repetitions: 1}
+	for _, tc := range []struct{ name, proof, reference, negative, want string }{
+		{"passes controls", `grep -qx pass value || exit 1; printf '%s\n' '{"Action":"pass","Test":"TestProof"}'`, "reference.patch", "negative.patch", ""},
+		{"contradicting reference", `grep -qx pass value || exit 1; printf '%s\n' '{"Action":"pass","Test":"TestProof"}'`, "negative.patch", "", "reference control: expected proof pass, got fail"},
+		{"zero tests", `grep -qx pass value || exit 1; printf '%s\n' '{"Action":"pass","Package":"test"}'`, "reference.patch", "", "no passing named tests"},
+		{"passing base", `printf '%s\n' '{"Action":"pass","Test":"TestProof"}'`, "reference.patch", "", "base control: expected proof fail, got pass"},
+		{"passing negative", `if grep -qx base value; then exit 1; fi; printf '%s\n' '{"Action":"pass","Test":"TestProof"}'`, "reference.patch", "negative.patch", "negative control: expected proof fail, got pass"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := bench.ClosedLoopAdmission{ProofCmd: []string{"sh", "-c", tc.proof}, ReferencePatch: tc.reference, NegativePatch: tc.negative, GoTestJSON: true}
+			digest, err := bench.ClosedLoopAdmissionInputsDigest(inputs, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Cases[0].Admission, m.Cases[0].InputsSHA256 = &a, digest
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(records, "manifest.json")
+			write(records, "manifest.json", string(raw))
+			code, out, errs := runCLI("closed-loop", "--manifest", path, "--check")
+			if tc.want == "" {
+				if code != 0 || !strings.Contains(out, "frozen inputs verified") {
+					t.Fatalf("exit %d: %s %s", code, out, errs)
+				}
+			} else if code != 1 || !strings.Contains(errs, "fixture admission refused") || !strings.Contains(errs, tc.want) {
+				t.Fatalf("exit %d: %s %s", code, out, errs)
+			}
+		})
+	}
+}

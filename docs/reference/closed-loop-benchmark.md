@@ -28,7 +28,7 @@ Write a version 1 JSON manifest with these fields:
 | `limits` | `timeout_ms`, `max_attempts`, `max_tokens` (all positive) |
 | `sample_rule`, `repetitions` | How cases were selected and how many times every pair runs |
 | `rubric` | Independent criteria for scope, evidence and retained behavior |
-| `cases` | Entries with `id`, `project`, `base_sha`, `inputs_sha256`, optional `public_codes` |
+| `cases` | Entries with `id`, `project`, `base_sha`, `inputs_sha256`, optional `public_codes` and `admission` |
 | `comparisons` | Entries with `switch`, `control_policy`, `treatment_policy` |
 
 The switches are `spikes`, `designer-tool-limits` and `rung-ladder`. Each entry
@@ -47,13 +47,78 @@ tillr-bench closed-loop --manifest manifest.json --runner /path/to/runner \
 ```
 
 Check verifies pinned inputs and prints the manifest SHA-256 without running an
-adapter. Execution verifies the executable digests and snapshots the case inputs
+adapter. If a case configures admission, check also runs that case’s proof controls. Execution verifies the executable digests and snapshots the case inputs
 before predictions. Both arms get a fresh non-landing store, worktree and
 session per repetition. The report includes every scheduled row; a missing
 measurement is not zero. The first-pass denominator includes invalid outputs,
 timeouts and other failed runs. Keep the command, date, manifest and full report
 together when publishing evidence. Review briefs, artifact patches and free-text
 responses for sensitive data before sharing them outside the benchmark.
+
+## Fixture admission
+
+Before spending model tokens, check that the proof distinguishes the desired fix
+from the original behavior. A case can opt in by adding this object:
+
+```json
+{
+  "admission": {
+    "proof_cmd": ["go", "test", "-count=1", "-json", "./example", "-run", "^TestRegression$"],
+    "reference_patch": "proof/reference.patch",
+    "negative_patch": "proof/negative.patch"
+  }
+}
+```
+
+Keep the patches under `<records>/<id>/inputs/` and compute `inputs_sha256`
+with `bench.ClosedLoopAdmissionInputsDigest`. Cases without admission retain
+the existing digest and do not run proof during check. The patch paths are
+relative to `inputs/`; `negative_patch` is optional.
+
+Each control runs in a fresh clone of the frozen `base` ref, with the command's
+working directory at the repository root. The base must fail, the reference
+patch must pass, and the negative patch, if supplied, must fail. `go test -json`
+needs at least one named test pass and no failures for the reference to pass.
+For a wrapper that writes Go test JSON, set `go_test_json: true`. Other commands
+are judged by exit status; use a counted proof when you need to rule out a
+zero-test success. Keep proof commands trusted: check runs them without a
+model, not inside a security sandbox. Both `--check` and benchmark execution
+refuse an inadmissible case before any adapter runs.
+
+## Go adapters
+
+Build the two adapters as separate executables. Freeze their distinct SHA-256
+values as `runner_id` and `reviewer_id` in the manifest, then pass the same
+executables as `--runner` and `--reviewer`:
+
+```sh
+go -C tools/tillr build -o /tmp/tillr-bench-runner ./cmd/tillr-bench-runner
+go -C tools/tillr build -o /tmp/tillr-bench-reviewer ./cmd/tillr-bench-reviewer
+sha256sum /tmp/tillr-bench-runner /tmp/tillr-bench-reviewer
+tillr-bench closed-loop --manifest manifest.json \
+  --runner /tmp/tillr-bench-runner --reviewer /tmp/tillr-bench-reviewer
+```
+
+The adapters find `pi` on `PATH` unless `TILLR_BENCH_PI` names an alternate
+binary. The runner uses the manifest model for run seats. Optional overrides
+are `TILLR_BENCH_MODEL_TRICKY`, `TILLR_BENCH_MODEL_DESIGN`, and
+`TILLR_BENCH_MODEL_SPIKE`. `TILLR_BENCH_MODEL_COLD_FIT` configures cold fit and
+also overrides the survey model; `TILLR_BENCH_MODEL_REVIEW` configures the
+independent reviewer. Keep the effective settings fixed and record them with
+the benchmark. The executable digests do not pin environment overrides.
+
+The Go runner uses the case's `admission.proof_cmd` when present. Otherwise set
+`TILLR_BENCH_PROOF_CMD` to a JSON array of executable and arguments, such as
+`["go", "test", "-count=1", "-json", "./example"]`. There is no implicit shell.
+The reviewer runs in an empty directory with no Pi tools and receives only the
+blind quality packet. Use these adapters only for trusted offline replays; tool
+selection and disposable worktrees are not a system sandbox.
+
+The runner stops launching seats when measured tokens reach `max_tokens`.
+A seat already running can go over that limit before Pi persists its usage.
+When a seat times out, the runner keeps any measured token and cost floors,
+checks any build edit it can still prove, and does not hand off an unfinished
+plan. A terminal provider error is not a successful seat, even if Pi exits 0.
 
 ## Offline adapter protocol
 
@@ -76,7 +141,7 @@ an observation. This flag is separate from the run's `timeout`.
 | Phase | Input | Output |
 | --- | --- | --- |
 | `cold-fit` (runner) | `ColdFitInput`: contract and task, no arm or outcome | `{"fit":"..."}` |
-| `run` (runner) | `ClosedLoopRunInput`: local replay paths, shared inputs and one switch | `ClosedLoopObservation`, echoing `run_id` |
+| `run` (runner) | `ClosedLoopRunInput`: local replay paths, shared inputs, one switch and optional `proof_cmd` / `go_test_json` | `ClosedLoopObservation`, echoing `run_id` |
 | `quality` (reviewer) | `ClosedLoopReviewInput`: opaque ID, task, rubric, patch and proof status | `ClosedLoopQuality`, echoing `review_id` |
 | `survey` (runner) | `run` and already collected `outcome` | `ClosedLoopSurvey`, echoing `run_id` |
 

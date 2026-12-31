@@ -50,12 +50,13 @@ type ClosedLoopLimits struct {
 }
 
 type ClosedLoopCase struct {
-	ID           string           `json:"id"`
-	Project      string           `json:"project"`
-	BaseSHA      string           `json:"base_sha"`
-	InputsSHA256 string           `json:"inputs_sha256"`
-	PublicCodes  []string         `json:"public_codes,omitempty"`
-	Checkpoint   *Case1Checkpoint `json:"checkpoint,omitempty"`
+	ID           string               `json:"id"`
+	Project      string               `json:"project"`
+	BaseSHA      string               `json:"base_sha"`
+	InputsSHA256 string               `json:"inputs_sha256"`
+	PublicCodes  []string             `json:"public_codes,omitempty"`
+	Checkpoint   *Case1Checkpoint     `json:"checkpoint,omitempty"`
+	Admission    *ClosedLoopAdmission `json:"admission,omitempty"`
 }
 
 type ClosedLoopComparison struct {
@@ -146,6 +147,9 @@ func (m ClosedLoopManifest) validate() error {
 			return fmt.Errorf("invalid or duplicate frozen case %q", c.ID)
 		}
 		seen[c.ID] = true
+		if c.Admission != nil && (!validProofCommand(c.Admission.ProofCmd) || c.Admission.ReferencePatch == "") {
+			return fmt.Errorf("case %s: fixture admission needs proof_cmd and reference_patch", c.ID)
+		}
 		codes := map[string]bool{}
 		for _, code := range c.PublicCodes {
 			if codes[code] || !closedLoopID.MatchString(code) {
@@ -176,7 +180,13 @@ func ClosedLoopInputsDigest(inputsDir string) (string, error) {
 	return digest, err
 }
 
-func readClosedLoopInputs(dir, snapshot string) (string, string, ClosedLoopTask, error) {
+// ClosedLoopAdmissionInputsDigest also pins the selected admission patch bytes.
+func ClosedLoopAdmissionInputsDigest(inputsDir string, admission ClosedLoopAdmission) (string, error) {
+	digest, _, _, err := readClosedLoopInputs(inputsDir, "", admission.patchPaths()...)
+	return digest, err
+}
+
+func readClosedLoopInputs(dir, snapshot string, admissionPatches ...string) (string, string, ClosedLoopTask, error) {
 	h := sha256.New()
 	var base string
 	var task ClosedLoopTask
@@ -226,6 +236,31 @@ func readClosedLoopInputs(dir, snapshot string) (string, string, ClosedLoopTask,
 				return "", "", task, err
 			}
 		}
+	}
+	for _, name := range admissionPatches {
+		patch, err := admissionPatch(dir, name)
+		if err != nil {
+			return "", "", task, err
+		}
+		if snapshot != "" {
+			path := filepath.Join(snapshot, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				return "", "", task, err
+			}
+			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if err != nil {
+				return "", "", task, err
+			}
+			_, err = f.Write(patch)
+			if err := errors.Join(err, f.Close()); err != nil {
+				return "", "", task, err
+			}
+		}
+		// Start a new framed digest; the bundle ends the legacy digest stream.
+		prior := h.Sum(nil)
+		h.Reset()
+		fmt.Fprintf(h, "admission\x00%x\x00%s\x00%d\x00", prior, name, len(patch))
+		h.Write(patch)
 	}
 	return hex.EncodeToString(h.Sum(nil)), base, task, nil
 }
@@ -295,7 +330,11 @@ func (p *ClosedLoopPlan) inputs(ctx context.Context, snapshot string) ([]sealedC
 				return nil, nil, err
 			}
 		}
-		digest, base, task, err := readClosedLoopInputs(src, dst)
+		var patches []string
+		if c.Admission != nil {
+			patches = c.Admission.patchPaths()
+		}
+		digest, base, task, err := readClosedLoopInputs(src, dst, patches...)
 		if err != nil {
 			return nil, nil, fmt.Errorf("case %s: %w", c.ID, err)
 		}
@@ -350,6 +389,8 @@ type ClosedLoopRunInput struct {
 	Switch      string           `json:"switch"`
 	Enabled     bool             `json:"enabled"`
 	PublicCodes []string         `json:"public_codes,omitempty"`
+	ProofCmd    []string         `json:"proof_cmd,omitempty"`
+	GoTestJSON  bool             `json:"go_test_json,omitempty"`
 }
 
 // ClosedLoopObservation is the runner's structured measurement, not a survey.
@@ -409,7 +450,7 @@ type ClosedLoopPrediction struct {
 	Fit  string `json:"fit"`
 }
 
-type closedLoopSurveyInput struct {
+type ClosedLoopSurveyInput struct {
 	Run     ClosedLoopRunInput    `json:"run"`
 	Outcome ClosedLoopObservation `json:"outcome"`
 }
@@ -465,13 +506,14 @@ func (p *ClosedLoopPlan) RunClosedLoop(ctx context.Context, scratch, storeBin st
 	if err != nil {
 		return report, err
 	}
+	if err := p.verifyAdmission(ctx, cases); err != nil {
+		return report, err
+	}
 	m := p.manifest
 	timeout := time.Duration(m.Limits.TimeoutMS) * time.Millisecond
 	report = ClosedLoopReport{Version: ClosedLoopVersion, ManifestSHA256: p.identity, StartedAt: time.Now().UTC(), CheckpointInputs: inputs, PilotWitnesses: m.PilotWitnesses}
 	for _, c := range cases {
-		var prediction struct {
-			Fit string `json:"fit"`
-		}
+		var prediction ClosedLoopFit
 		err := callClosedLoop(ctx, timeout, runner, "cold-fit", ColdFitInput{m.ContractID, m.Contract, c.task}, &prediction)
 		if err != nil || strings.TrimSpace(prediction.Fit) == "" {
 			return report, fmt.Errorf("case %s: missing cold fit prediction; no arms started", c.ID)
@@ -507,7 +549,11 @@ func (p *ClosedLoopPlan) RunClosedLoop(ctx context.Context, scratch, storeBin st
 						report.Rows = append(report.Rows, row)
 						continue
 					}
-					input := ClosedLoopRunInput{id, *root, c.task, m.ContractID, m.Contract, m.Model, m.Limits, policy, cmp.Switch, enabled, slices.Clone(c.PublicCodes)}
+					input := ClosedLoopRunInput{id, *root, c.task, m.ContractID, m.Contract, m.Model, m.Limits, policy, cmp.Switch, enabled, slices.Clone(c.PublicCodes), nil, false}
+					if c.Admission != nil {
+						input.ProofCmd = slices.Clone(c.Admission.ProofCmd)
+						input.GoTestJSON = c.Admission.GoTestJSON
+					}
 					start = time.Now()
 					var observation ClosedLoopObservation
 					err = callClosedLoop(ctx, timeout, runner, "run", input, &observation)
@@ -569,7 +615,7 @@ func (p *ClosedLoopPlan) RunClosedLoop(ctx context.Context, scratch, storeBin st
 	}
 	for _, f := range followUps {
 		var survey ClosedLoopSurvey
-		input := closedLoopSurveyInput{f.run, report.Rows[f.row].Observation}
+		input := ClosedLoopSurveyInput{f.run, report.Rows[f.row].Observation}
 		if err := callClosedLoop(ctx, timeout, runner, "survey", input, &survey); err == nil && survey.RunID == f.run.RunID && survey.Text != "" {
 			report.Surveys = append(report.Surveys, survey)
 		}
@@ -734,7 +780,7 @@ func closedLoopCommand(path string) ClosedLoopCall {
 		switch input := in.(type) {
 		case ClosedLoopRunInput:
 			cmd.Dir = input.Root.Worktree
-		case closedLoopSurveyInput:
+		case ClosedLoopSurveyInput:
 			cmd.Dir = input.Run.Root.Worktree
 		default:
 			dir, err := os.MkdirTemp("", "closed-loop-adapter-")
