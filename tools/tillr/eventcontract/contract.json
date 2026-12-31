@@ -295,6 +295,7 @@
         "drain.worktree-collected",
         "gate.started",
         "gate.stopped",
+        "land.conflict-path",
         "land.external-observed",
         "loop.check.config-hold",
         "loop.check.findings",

@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,8 +14,26 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+const landConflictPathKind = "land.conflict-path"
+
+func init() {
+	if err := event.Register(landConflictPathKind, Utility); err != nil {
+		panic(err)
+	}
+}
+
+type landConflictPathPayload struct {
+	Path                 string `json:"path"`
+	ItemID               string `json:"item_id"`
+	RunID                string `json:"run_id"`
+	InRegeneratorDerived bool   `json:"in_regenerator_derived"`
+	RegeneratorID        string `json:"regenerator_id,omitempty"`
+}
 
 // A squash conflict is a fact about a moved trunk, not a verdict about the candidate's
 // work. The lander records `squash-conflict` with the CONFLICT lines git reported, and the
@@ -342,6 +361,9 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 	}
 	var landingAnswer *landingAnswerPublication
 	err := l.writeConflictRefusal(ctx, candidate.RunID, payload, continuation, at, func(tx *store.Tx) error {
+		if err := appendConflictPathEvents(tx, l.cfg.Root, candidate.ItemID, candidate.RunID, landed.ConflictPaths, at); err != nil {
+			return err
+		}
 		if repeated {
 			if candidate.HeadSHA != "" {
 				if _, err := item.RecordHold(tx, item.HoldRecord{
@@ -364,6 +386,63 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 		return err
 	}
 	return publishLandingAnswer(landingAnswer)
+}
+
+func appendConflictPathEvents(tx *store.Tx, root, itemID, runID string, reports []string, at time.Time) error {
+	paths := conflictPaths(reports)
+	if len(paths) == 0 {
+		return nil
+	}
+	var regens []settings.Regenerator
+	if root != "" {
+		if cfg, err := settings.Read(root); err == nil {
+			regens = cfg.Land.Regenerators
+		}
+	}
+	seen := map[string]bool{}
+	for _, p := range paths {
+		clean := filepath.ToSlash(filepath.Clean(p))
+		if clean == "" || clean == "." || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		regenID := matchRegeneratorDerivedPath(clean, regens)
+		body, err := json.Marshal(landConflictPathPayload{
+			Path:                 clean,
+			ItemID:               itemID,
+			RunID:                runID,
+			InRegeneratorDerived: regenID != "",
+			RegeneratorID:        regenID,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Append(event.Event{
+			Kind:       landConflictPathKind,
+			ObjectType: "item",
+			ObjectID:   &itemID,
+			At:         at,
+			Payload:    body,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func matchRegeneratorDerivedPath(cleanPath string, regens []settings.Regenerator) string {
+	for _, r := range regens {
+		for _, derived := range r.DerivedPaths {
+			d := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(derived)), "/")
+			if d == "" || d == "." {
+				continue
+			}
+			if cleanPath == d || strings.HasPrefix(cleanPath, d+"/") {
+				return r.ID
+			}
+		}
+	}
+	return ""
 }
 
 // writeConflictRefusal retires the unlaunched continuation even on replay. A
