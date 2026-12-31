@@ -270,6 +270,9 @@ frees only 12% because recent `active_item` and retained events dominate.
 
 ### Store reads and event storage
 
+- **Large-store pass latency & repeated examination reclaim (`TILLR-415-drain-pass-step-slow-large-store`):**
+  consumer report on `1.2 GB` `state.db` (`through_seq 508310`, 10 lanes) showing `plan` at 117s (199s/pass), `apply_plans` at 72s (150s/pass), `other` at 72s (138s/pass), `tillr-drain why` at 37s, and repeated `reclaimed in-progress examination` logs on `run-item-rig-embedded-surface-r2-a4-n3` every pass.
+
 8. [Tiered storage and semantic event compaction: keeping `state.db` hot without deleting history](design/tiered-storage-and-event-compaction.md)
    (**Partly shipped:** `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`.):
    splits the monolithic
@@ -709,6 +712,9 @@ rather than by operator memory.
 ### 4. A drain that runs unattended
 
 These designs keep one item’s failure from stopping the loop or reaching a person who did not need to be asked.
+
+- **Auto-clear stale `design`-seat `run-link-missing` faults on promotion to `seat: plan` (`TILLR-417-run-link-missing-design-to-plan`):**
+  when `design` exits with `OBSTACLE: owner` + `RESULT: blocked` (omitting `NEXT-ACTOR:`) and later `tillr item sync` promotes the accepted/`DECIDED` doc to `seat: plan`, clear the stale `design`-seat `run-link-missing` fault automatically instead of requiring `tillr drain retry`.
 
 - [Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor](reference/detached-gate-abs-paths.md):
   built on `main` (`8a7b07fc`, `bca98a87` under designer's decisions
