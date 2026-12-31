@@ -1862,6 +1862,15 @@ func (p *planner) evalItemFaultAndWorkSuperseded(it ItemRow, faults map[string]r
 	}
 	faultSuperseded = faulted && planEval.FaultSuperseded
 	faultHeld = faulted && !faultSuperseded && !p.finished(it.State) && docintake.HoldEnabled(def, fault.Reason)
+	if faultHeld {
+		switch runrecovery.InvestigationFault(fault.Reason) {
+		case runrecovery.StateRunLinkMissingHeld, runrecovery.StateRunUnjudgedHeld, runrecovery.StateRepeatingCallHeld:
+			if r := p.retryFor(it.ItemID); r != nil && r.Refusal == "" && (fault.RunID == "" || fault.RunID == r.SupersedesRunID) {
+				faultSuperseded = true
+				faultHeld = false
+			}
+		}
+	}
 	workSuperseded = faultSuperseded && planEval.WorkSuperseded
 	if !workSuperseded && !faultHeld && work != nil && !work.Done && work.Ready && work.Candidate == nil && !p.finished(it.State) {
 		if retry := p.retryFor(it.ItemID); retry != nil && retry.Refusal == "" {

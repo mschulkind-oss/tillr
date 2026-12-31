@@ -575,7 +575,7 @@ runLoaded:
 	}
 	recovery := runrecovery.InvestigationFault(triage.Reason)
 	// The breaker holds the generation, not just the run that tripped it.
-	recoveringFault := recovery != "" && (triage.RunID == retrySupersedesRunID || triage.Reason == ReasonRetryCircuitBreaker)
+	recoveringFault := recovery != "" && (triage.RunID == "" || triage.RunID == retrySupersedesRunID || triage.Reason == ReasonRetryCircuitBreaker)
 	if recoveringFault && triage.Reason == ReasonRetryCircuitBreaker && triage.ClearKind == "item" {
 		recovery = runrecovery.StateBreakerRepairAwaiting
 	} else if recoveringFault && triage.ClearKind == "item" {

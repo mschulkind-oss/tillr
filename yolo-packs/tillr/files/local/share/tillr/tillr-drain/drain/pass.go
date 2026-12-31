@@ -2222,21 +2222,33 @@ func (l *Loop) holdWriter(p plannedApplication, at time.Time) *holdWrite {
 				return err
 			}
 			if recovery != "" {
-				faults, err := ReadItemFaults(tx.Reader())
-				if err != nil {
-					return err
-				}
-				if _, held := faults[d.ItemID]; !held {
-					reason, _, _ := strings.Cut(d.Reason, ":")
-					laneID := d.LaneID
-					if laneID == "" && d.SupersedesRunID != "" {
-						if err := tx.Reader().QueryRow(`SELECT COALESCE(lane_id, '') FROM runs WHERE run_id = ?`, d.SupersedesRunID).Scan(&laneID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-							return storeReadErr(err)
-						}
-					}
-					_, err = l.appendItemFaultTx(tx, ItemFault{ItemID: d.ItemID, RunID: d.SupersedesRunID, LaneID: laneID, Reason: reason, Detail: d.Reason})
+				skipFault := false
+				if d.SupersedesRunID != "" {
+					retries, err := readRetries(tx.Reader())
 					if err != nil {
 						return err
+					}
+					if r, ok := retries[d.ItemID]; ok && r.SupersedesRunID == d.SupersedesRunID {
+						skipFault = true
+					}
+				}
+				if !skipFault {
+					faults, err := ReadItemFaults(tx.Reader())
+					if err != nil {
+						return err
+					}
+					if _, held := faults[d.ItemID]; !held {
+						reason, _, _ := strings.Cut(d.Reason, ":")
+						laneID := d.LaneID
+						if laneID == "" && d.SupersedesRunID != "" {
+							if err := tx.Reader().QueryRow(`SELECT COALESCE(lane_id, '') FROM runs WHERE run_id = ?`, d.SupersedesRunID).Scan(&laneID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+								return storeReadErr(err)
+							}
+						}
+						_, err = l.appendItemFaultTx(tx, ItemFault{ItemID: d.ItemID, RunID: d.SupersedesRunID, LaneID: laneID, Reason: reason, Detail: d.Reason})
+						if err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -2937,33 +2949,45 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			var clearRetryFault *ItemFault
 			supersedeWork := false
 			if f, faulted := faults[d.ItemID]; faulted && holdEnabled(def, f.Reason) {
-				dispatchIn := holdlifecycle.DispatchRetryInput{
-					ItemID:          d.ItemID,
-					Action:          d.Action,
-					RetryID:         d.RetryID,
-					SupersedesRunID: d.SupersedesRunID,
-					FaultReason:     f.Reason,
-					FaultRunID:      f.RunID,
-				}
-				if work != nil {
-					dispatchIn.HasWork = true
-					dispatchIn.WorkDone = work.Done
-					dispatchIn.WorkHasCandidate = work.Candidate != nil
-					dispatchIn.WorkBoundaryFailed = work.BoundaryFailed
-					if work.Decision.RunRequest != nil {
-						dispatchIn.WorkRunID = work.Decision.RunRequest.RunID
+				isSupersededRecovery := false
+				if d.Action == ActionRetry && d.SupersedesRunID != "" && (f.RunID == "" || f.RunID == d.SupersedesRunID) {
+					switch runrecovery.InvestigationFault(f.Reason) {
+					case runrecovery.StateRunLinkMissingHeld, runrecovery.StateRunUnjudgedHeld, runrecovery.StateRepeatingCallHeld:
+						isSupersededRecovery = true
 					}
 				}
-				res, stepErr := holdlifecycle.Step(ctx, holdlifecycle.ClassifyFaultState(f.Reason), holdlifecycle.EventDispatchRetry, dispatchIn, holdlifecycle.DefaultHandlers{})
-				if stepErr != nil {
-					return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
-				}
-				if out, ok := res.Output.(holdlifecycle.DispatchRetryOutput); ok && out.ClearFault {
+				if isSupersededRecovery {
 					fc := f
 					clearRetryFault = &fc
-					supersedeWork = out.SupersedeWork
 				} else {
-					return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
+					dispatchIn := holdlifecycle.DispatchRetryInput{
+						ItemID:          d.ItemID,
+						Action:          d.Action,
+						RetryID:         d.RetryID,
+						SupersedesRunID: d.SupersedesRunID,
+						FaultReason:     f.Reason,
+						FaultRunID:      f.RunID,
+					}
+					if work != nil {
+						dispatchIn.HasWork = true
+						dispatchIn.WorkDone = work.Done
+						dispatchIn.WorkHasCandidate = work.Candidate != nil
+						dispatchIn.WorkBoundaryFailed = work.BoundaryFailed
+						if work.Decision.RunRequest != nil {
+							dispatchIn.WorkRunID = work.Decision.RunRequest.RunID
+						}
+					}
+					res, stepErr := holdlifecycle.Step(ctx, holdlifecycle.ClassifyFaultState(f.Reason), holdlifecycle.EventDispatchRetry, dispatchIn, holdlifecycle.DefaultHandlers{})
+					if stepErr != nil {
+						return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
+					}
+					if out, ok := res.Output.(holdlifecycle.DispatchRetryOutput); ok && out.ClearFault {
+						fc := f
+						clearRetryFault = &fc
+						supersedeWork = out.SupersedeWork
+					} else {
+						return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
+					}
 				}
 			}
 			if err := clearItemFaultHolds(tx, d.ItemID, at); err != nil {

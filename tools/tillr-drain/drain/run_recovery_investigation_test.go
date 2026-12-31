@@ -402,3 +402,96 @@ func TestSplitMechanicDiagnosis(t *testing.T) {
 		})
 	}
 }
+
+func TestRunLinkMissingFaultSupersededByActiveRetry(t *testing.T) {
+	const id = "item-a"
+	const runID = "run-item-a-a1-n1"
+	ctx := t.Context()
+
+	t.Run("planner supersedes and holdWriter skips active retry", func(t *testing.T) {
+		f, l := passFixture(t, id)
+		at := l.cfg.Now()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, run.Record{
+				RunID: runID, ItemID: id, LaneID: "lane-1", Backend: "fixture",
+				State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+				StartedAt: at.Add(-2 * time.Second).Format(time.RFC3339), FinishedAt: at.Add(-time.Second).Format(time.RFC3339),
+			}); err != nil {
+				return err
+			}
+			if _, err := l.appendItemFaultTx(tx, ItemFault{
+				ItemID: id, RunID: runID, LaneID: "lane-1",
+				Reason: ReasonRunLinkMissing, Detail: ReasonRunLinkMissing + ": no refusal or landing",
+			}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO retries(retry_id,item_id,supersedes_run_id,requested_by,reason,requested_at) VALUES(?,?,?,?,?,?)`,
+				"retry-"+id+"-"+runID, id, runID, "operator-session", "retry after diagnostic run", at.UnixMilli())
+			return err
+		})
+
+		d := decisionFor(t, l, id).decision
+		if d.Action != ActionRetry || d.SupersedesRunID != runID {
+			t.Fatalf("decision = (%s, reason=%q, supersedes=%q), want retry superseding %s", d.Action, d.Reason, d.SupersedesRunID, runID)
+		}
+
+		// Clear the fault and verify holdWriter will not re-create it while the retry is active.
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			faults, err := ReadItemFaults(tx.Reader())
+			if err != nil {
+				return err
+			}
+			return clearItemFault(tx, faults[id], at)
+		})
+		plans, _, err := l.passPlansModeWithHousekeeping(ctx, at, nil, false, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p plannedApplication
+		for _, plan := range plans {
+			if plan.decision.ItemID == id {
+				p = plan
+				break
+			}
+		}
+		// Synthesize a stale hold decision from before the retry was written and run holdWriter.
+		p.decision = Decision{ItemID: id, Action: ActionHold, Reason: ReasonRunLinkMissing + ": stale", SupersedesRunID: runID, LaneID: "lane-1"}
+		p.hasItemFault = false
+		if w := l.holdWriter(p, at); w != nil {
+			if err := l.writeHolds(ctx, []*holdWrite{w}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if fault, held := activeFault(t, f, id); held {
+			t.Fatalf("holdWriter re-created fault %+v despite active retry superseding %s", fault, runID)
+		}
+	})
+
+	t.Run("AuthorizeRetry clears run-link-missing fault with empty RunID", func(t *testing.T) {
+		f, l := passFixture(t, id)
+		at := l.cfg.Now()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, run.Record{
+				RunID: runID, ItemID: id, LaneID: "lane-1", Backend: "fixture",
+				State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+				StartedAt: at.Add(-2 * time.Second).Format(time.RFC3339), FinishedAt: at.Add(-time.Second).Format(time.RFC3339),
+			}); err != nil {
+				return err
+			}
+			_, err := l.appendItemFaultTx(tx, ItemFault{
+				ItemID: id, RunID: "", LaneID: "lane-1",
+				Reason: ReasonRunLinkMissing, Detail: ReasonRunLinkMissing + ": unlinked fault",
+			})
+			return err
+		})
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := AuthorizeRetry(ctx, tx, RetryRequest{
+				ItemID: id, RunID: runID, By: "operator-session", Why: "retry unlinked run", At: at,
+			})
+			return err
+		})
+		if fault, held := activeFault(t, f, id); held {
+			t.Fatalf("AuthorizeRetry left fault %+v active", fault)
+		}
+	})
+}
