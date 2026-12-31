@@ -91,3 +91,61 @@ func TestReSettleNodeIndexesMissingArtifactsAndClearsFault(t *testing.T) {
 		t.Fatalf("expected AlreadySynced=true on repeat, got %+v", res2)
 	}
 }
+
+func TestReSettleReplacesSupersededArtifactOnResumedRun(t *testing.T) {
+	f, _, _ := judgeRouteFixture(t, "pass")
+	wf := `{"name":"eval-outputs","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write","outputs":{"render_manifest":"json"}},{"id":"evaluate","kind":"agent","seat":"review","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"work","to_node":"evaluate"}],"exit":{"requires_nodes":["work","evaluate"],"evaluator_slot":"evaluate"}}`
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/eval-outputs@v1.json"), wf)
+	runGit(t, f.root, "add", "config/tillr")
+	runGit(t, f.root, "commit", "-qm", "eval outputs workflow")
+
+	oldRunID := "run-item-a-a1-n1"
+	resumedRunID := "run-item-a-a1-r1-n1"
+	now := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow='eval-outputs@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'work',?,'passed')`, resumedRunID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-a',1,'work',?,'render_manifest','json','oldsha','old/render_manifest')`, oldRunID)
+		return err
+	})
+
+	outDir := nodeOutputsDir(f.root, resumedRunID)
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "render_manifest"), []byte(`{"version":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ReSettleNode(context.Background(), ReSettleRequest{
+		StorePath: f.storePath, Root: f.root, RunID: resumedRunID, By: "operator", Why: "recover resumed artifact", At: now,
+	})
+	if err != nil {
+		t.Fatalf("ReSettleNode failed on resumed run: %v", err)
+	}
+	if len(res.Artifacts) != 1 || res.AlreadySynced {
+		t.Fatalf("unexpected ReSettleResult: %+v", res)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var runID, loc string
+		if err := r.QueryRow(`SELECT run_id, location FROM node_artifacts WHERE item_id='item-a' AND attempt=1 AND node_id='work' AND name='render_manifest'`).Scan(&runID, &loc); err != nil {
+			return err
+		}
+		if runID != resumedRunID || loc != filepath.Join(outDir, "render_manifest") {
+			t.Fatalf("got (%q, %q), want (%q, %q)", runID, loc, resumedRunID, filepath.Join(outDir, "render_manifest"))
+		}
+		var evCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a' AND json_extract(payload,'$.run_id')=?`, nodeOutputAcceptedKind, resumedRunID).Scan(&evCount); err != nil {
+			return err
+		}
+		if evCount != 1 {
+			t.Fatalf("nodeOutputAccepted event count = %d, want 1", evCount)
+		}
+		return nil
+	})
+}

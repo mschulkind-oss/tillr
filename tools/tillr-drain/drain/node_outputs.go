@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -363,6 +364,26 @@ func (l *Loop) acceptNodeSettlementWithExtras(ctx context.Context, decision *Dec
 				return err
 			}
 			if stored != a || runID != d.RunRequest.RunID {
+				if drainmodel.IsResumedRunID(d.RunRequest.RunID) && runID != d.RunRequest.RunID {
+					if _, err := tx.Exec(`UPDATE node_artifacts SET run_id=?, type=?, sha256=?, location=? WHERE item_id=? AND attempt=? AND node_id=? AND name=?`,
+						d.RunRequest.RunID, a.Type, a.SHA256, a.Location, d.ItemID, d.Attempt, nodeID, a.Name); err != nil {
+						return err
+					}
+					ev := nodeOutputAccepted{
+						ItemID:   d.ItemID,
+						Attempt:  d.Attempt,
+						NodeID:   nodeID,
+						RunID:    d.RunRequest.RunID,
+						Name:     a.Name,
+						Type:     a.Type,
+						SHA256:   a.SHA256,
+						Location: a.Location,
+					}
+					if err := appendEffectOn(tx, nodeOutputAcceptedKind, "item", d.ItemID, ev, l.cfg.Now().UTC()); err != nil {
+						return err
+					}
+					continue
+				}
 				return fmt.Errorf("node artifact %s.%s already recorded with different contents", nodeID, a.Name)
 			}
 			rows, err := res.RowsAffected()

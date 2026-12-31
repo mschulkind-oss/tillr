@@ -309,3 +309,97 @@ func TestCheckNodeOutputsMissingFileListsOutputDirEntries(t *testing.T) {
 		t.Fatalf("error = %q, want actual output file preflight_result.json listed", err.Error())
 	}
 }
+
+func TestAcceptNodeOutputsReplacesSupersededArtifactOnResumedRun(t *testing.T) {
+	f, l, c := heldWorkflowCandidate(t)
+	d := pendingForTest(t, f, c.ItemID).Decision
+	d.Attempt = 1
+	d.NodeIndex = 0
+	d.Workflow = &Workflow{
+		Stages: []WorkflowStage{
+			{ID: "1_implement_and_render", Kind: "agent", Seat: "build", Access: "write", Outputs: map[string]string{"render_manifest": "json"}},
+			{ID: "2_objective_preflight", Kind: "command", Access: "read_only"},
+		},
+	}
+	ctx := context.Background()
+
+	oldArt := nodeArtifact{
+		Name:     "render_manifest",
+		Type:     "json",
+		SHA256:   "1111111111111111111111111111111111111111111111111111111111111111",
+		Location: "old/render_manifest.json",
+	}
+	newArt := nodeArtifact{
+		Name:     "render_manifest",
+		Type:     "json",
+		SHA256:   "2222222222222222222222222222222222222222222222222222222222222222",
+		Location: "new/render_manifest.json",
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES(?,?,?,?,?,?,?,?)`,
+			c.ItemID, 1, "1_implement_and_render", "run-"+c.ItemID+"-a1-n1", oldArt.Name, oldArt.Type, oldArt.SHA256, oldArt.Location); err != nil {
+			return err
+		}
+		// Downstream artifact from prior run should be cleared by startNode on resumed run.
+		if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES(?,?,?,?,?,?,?,?)`,
+			c.ItemID, 1, "2_objective_preflight", "run-"+c.ItemID+"-a1-n2", "preflight_result", "json", oldArt.SHA256, "old/preflight.json"); err != nil {
+			return err
+		}
+		return nil
+	})
+
+	// Resumed run (-r1-) supersedes the prior run's artifact.
+	resumedRunID := "run-" + c.ItemID + "-a1-r1-n1"
+	d.RunRequest = &run.Request{RunID: resumedRunID, ItemID: c.ItemID}
+	if err := l.acceptNodeSettlementWithExtras(ctx, &d, []nodeArtifact{newArt}, nil, nil); err != nil {
+		t.Fatalf("resumed run settlement refused superseded artifact: %v", err)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var runID, sha, loc string
+		if err := r.QueryRow(`SELECT run_id, sha256, location FROM node_artifacts WHERE item_id=? AND attempt=1 AND node_id='1_implement_and_render' AND name='render_manifest'`, c.ItemID).Scan(&runID, &sha, &loc); err != nil {
+			return err
+		}
+		if runID != resumedRunID || sha != newArt.SHA256 || loc != newArt.Location {
+			t.Fatalf("got (%q, %q, %q), want (%q, %q, %q)", runID, sha, loc, resumedRunID, newArt.SHA256, newArt.Location)
+		}
+		var evCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=? AND json_extract(payload,'$.run_id')=?`, nodeOutputAcceptedKind, c.ItemID, resumedRunID).Scan(&evCount); err != nil {
+			return err
+		}
+		if evCount != 1 {
+			t.Fatalf("nodeOutputAccepted event count for %s = %d, want 1", resumedRunID, evCount)
+		}
+		return nil
+	})
+
+	// Same-run content mismatch must still fail.
+	mismatch := newArt
+	mismatch.SHA256 = "3333333333333333333333333333333333333333333333333333333333333333"
+	if err := l.acceptNodeSettlementWithExtras(ctx, &d, []nodeArtifact{mismatch}, nil, nil); err == nil || !strings.Contains(err.Error(), "already recorded with different contents") {
+		t.Fatalf("expected same-run mismatch error, got %v", err)
+	}
+
+	// Non-resumed different-run collision must still fail.
+	d.RunRequest = &run.Request{RunID: "run-" + c.ItemID + "-a1-n2", ItemID: c.ItemID}
+	if err := l.acceptNodeSettlementWithExtras(ctx, &d, []nodeArtifact{mismatch}, nil, nil); err == nil || !strings.Contains(err.Error(), "already recorded with different contents") {
+		t.Fatalf("expected non-resumed collision error, got %v", err)
+	}
+
+	// startNode on resumed run clears downstream node_artifacts.
+	d.RunRequest = &run.Request{RunID: resumedRunID, ItemID: c.ItemID}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return startNode(tx, d)
+	})
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var downstreamCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM node_artifacts WHERE item_id=? AND attempt=1 AND node_id='2_objective_preflight'`, c.ItemID).Scan(&downstreamCount); err != nil {
+			return err
+		}
+		if downstreamCount != 0 {
+			t.Fatalf("downstream node_artifacts count = %d, want 0 after resumed startNode", downstreamCount)
+		}
+		return nil
+	})
+}
