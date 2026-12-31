@@ -3448,6 +3448,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		freshRetry := len(decision.ReusedNodes) > 0 && !decision.WorkflowRestart && decision.ConflictID == ""
 		resumeCommitted := false
 		if decision.Workflow != nil {
+			refreshDecisionCommandStage(l.cfg.Root, &decision)
+			if decision.RunRequest != nil && request != nil && decision.RunRequest.Backend == "command" {
+				request.Command = append([]string(nil), decision.RunRequest.Command...)
+			}
 			node := decision.Workflow.Stages[decision.NodeIndex]
 			spec.Node = &node
 			paths, err := l.nodeInputPaths(ctx, decision)

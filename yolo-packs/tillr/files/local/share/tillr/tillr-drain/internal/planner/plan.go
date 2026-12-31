@@ -54,6 +54,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -66,6 +67,42 @@ import (
 	"github.com/mschulkind-oss/tillr/testbudgets"
 	"github.com/mschulkind-oss/tillr/tlog"
 )
+
+// refreshCommandStages re-resolves command_ref stages and preconditions against
+// the live root config/tillr/commands.json so retained workflow snapshots pick up
+// updated command argvs without requiring items to be re-synced.
+func refreshCommandStages(root string, w *flowgraph.Workflow) *flowgraph.Workflow {
+	if root == "" || w == nil {
+		return w
+	}
+	needsRefresh := false
+	for _, st := range w.Stages {
+		if (st.Kind == "command" && st.CommandRef != "") || (st.Precondition != nil && st.Precondition.CommandRef != "") {
+			needsRefresh = true
+			break
+		}
+	}
+	if !needsRefresh {
+		return w
+	}
+	copied := *w
+	copied.Stages = append([]flowgraph.WorkflowStage(nil), w.Stages...)
+	for i := range copied.Stages {
+		st := copied.Stages[i]
+		if st.Kind == "command" && st.CommandRef != "" {
+			if err := workflow.ResolveCommand(root, &st); err == nil {
+				copied.Stages[i] = st
+			}
+		}
+		if st.Precondition != nil && st.Precondition.CommandRef != "" {
+			pre := *st.Precondition
+			if err := workflow.ResolvePrecondition(root, &pre); err == nil {
+				copied.Stages[i].Precondition = &pre
+			}
+		}
+	}
+	return &copied
+}
 
 // Plan computes one tick's decisions for items that can participate, in queue order,
 // and nothing written. It keeps scalar state facts for inert terminal items without evaluating them.
@@ -2810,6 +2847,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			}
 			if w != nil {
 				if loadErr == nil {
+					w = refreshCommandStages(root, w)
 					if pilotFresh && rung.Next == "tricky" {
 						w = rebindCurrentBuilderSeat(w, resumeNode, "build", "tricky")
 					}

@@ -229,6 +229,7 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, rotation []stri
 			id := attemptRunID(d.ItemID, d.Attempt) + "-n" + strconv.Itoa(i+1)
 			if stage.Kind == "command" {
 				node.RunRequest = commandRequest(stage, d.ItemID, d.LaneID, id)
+				refreshDecisionCommandStage(l.cfg.Root, &node)
 			} else {
 				var name string
 				if useWithoutReplacement {

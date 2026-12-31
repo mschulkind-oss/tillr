@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -794,4 +795,61 @@ func TestAuthorizeRetryAcceptsBreakerFaultRunOverEarlierWorkerRun(t *testing.T) 
 		}
 		return nil
 	})
+}
+
+func TestRetainedWorkflowRefreshesCommandRefFromCommandsJSON(t *testing.T) {
+	f, l, _ := judgeRouteFixture(t, "pass")
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), `{"check":{"argv":["go","run","./cmd/new"]}}`)
+	wf := `{"name":"retained-cmd","version":1,"stages":[{"id":"check","kind":"command","command_ref":"check","access":"read_only"}],"edges":[],"exit":{"requires_nodes":["check"]}}`
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/retained-cmd@v1.json"), wf)
+	runGit(t, f.root, "add", "config/tillr")
+	runGit(t, f.root, "commit", "-qm", "retained-cmd workflow")
+
+	staleWF := &Workflow{
+		Name:    "retained-cmd",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "check", Kind: "command", CommandRef: "check", Access: "read_only", Command: []string{"python3", "old.py"}},
+		},
+		Exit: &WorkflowExit{RequiresNodes: []string{"check"}},
+	}
+	staleBytes, err := json.Marshal(staleWF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow='retained-cmd@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO workflow_selections(item_id, workflow, source, graph) VALUES('item-a', 'retained-cmd@v1', 'item', ?) ON CONFLICT(item_id) DO UPDATE SET workflow=excluded.workflow, source=excluded.source, graph=excluded.graph`, string(staleBytes))
+		return err
+	})
+
+	d := decisionFor(t, l, "item-a").decision
+	if d.Action != ActionDispatch || d.NodeIndex != 0 {
+		t.Fatalf("decision = (%s, node=%d), want dispatch at node 0", d.Action, d.NodeIndex)
+	}
+	want := []string{"go", "run", "./cmd/new"}
+	if d.RunRequest == nil || !slices.Equal(d.RunRequest.Command, want) {
+		t.Fatalf("RunRequest.Command = %v, want refreshed %v", d.RunRequest.Command, want)
+	}
+	if d.Workflow == nil || !slices.Equal(d.Workflow.Stages[0].Command, want) {
+		t.Fatalf("Workflow.Stages[0].Command = %v, want refreshed %v", d.Workflow.Stages[0].Command, want)
+	}
+
+	// Verify refreshDecisionCommandStage (used by loop.go and parallel.go) also
+	// refreshes stale resolved_argv in-place for next-node/parallel dispatches.
+	staleDecision := Decision{
+		ItemID:     "item-a",
+		NodeIndex:  1,
+		Workflow:   &Workflow{Name: "two", Version: 1, Stages: []WorkflowStage{{ID: "work", Kind: "agent", Seat: "build", Access: "write"}, {ID: "check", Kind: "command", CommandRef: "check", Access: "read_only", Command: []string{"python3", "old.py"}}}},
+		RunRequest: &run.Request{Backend: "command", Command: []string{"python3", "old.py"}},
+	}
+	refreshDecisionCommandStage(f.root, &staleDecision)
+	if !slices.Equal(staleDecision.RunRequest.Command, want) {
+		t.Fatalf("refreshDecisionCommandStage RunRequest.Command = %v, want %v", staleDecision.RunRequest.Command, want)
+	}
+	if !slices.Equal(staleDecision.Workflow.Stages[1].Command, want) {
+		t.Fatalf("refreshDecisionCommandStage Stage.Command = %v, want %v", staleDecision.Workflow.Stages[1].Command, want)
+	}
 }

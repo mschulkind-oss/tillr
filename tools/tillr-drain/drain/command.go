@@ -31,6 +31,40 @@ func commandRequest(s WorkflowStage, itemID, laneID, runID string) *run.Request 
 	return &run.Request{RunID: runID, ItemID: itemID, NodeID: s.ID, Node: s.ID, LaneID: laneID, Backend: "command", Access: s.Access, Command: append([]string(nil), s.Command...), WorkingDir: WorktreeDir, TimeoutMS: s.TimeoutMS, EnvRefs: []string{}}
 }
 
+// refreshDecisionCommandStage re-resolves the active stage's command_ref (and
+// precondition command_ref) against live root config/tillr/commands.json so
+// next-node and parallel dispatches from retained workflow snapshots never run
+// a stale pinned resolved_argv.
+func refreshDecisionCommandStage(root string, d *Decision) {
+	if root == "" || d == nil || d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+		return
+	}
+	stage := d.Workflow.Stages[d.NodeIndex]
+	changed := false
+	if stage.Kind == "command" && stage.CommandRef != "" {
+		if err := resolveCommand(root, &stage); err == nil {
+			changed = true
+		}
+	}
+	if stage.Precondition != nil && stage.Precondition.CommandRef != "" {
+		pre := *stage.Precondition
+		if err := workflow.ResolvePrecondition(root, &pre); err == nil {
+			stage.Precondition = &pre
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	wf := *d.Workflow
+	wf.Stages = append([]WorkflowStage(nil), d.Workflow.Stages...)
+	wf.Stages[d.NodeIndex] = stage
+	d.Workflow = &wf
+	if stage.Kind == "command" && d.RunRequest != nil && d.RunRequest.Backend == "command" {
+		d.RunRequest.Command = append([]string(nil), stage.Command...)
+	}
+}
+
 func joinStage(d Decision) bool {
 	return d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Kind == "join"
 }
