@@ -43,6 +43,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/pprofsock"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/scopelock"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
 	"github.com/mschulkind-oss/tillr-drain/keep"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
@@ -141,6 +142,8 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 		return profileFace(rest)
 	case "pprof":
 		return pprofFace(rest)
+	case "report-perf":
+		return reportPerfFace(rest)
 	case "method":
 		return methodFace(rest)
 	case "plan":
@@ -1177,7 +1180,7 @@ See tools/tillr-drain/README.md for standalone invocation notes.
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, context, why, workers, policy, profile, pprof, method, plan, once, split, split-call, retry, re-settle, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, restage-lane, boundary, resume, scale, alloc, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
+const faceList = "probe-backend, workflow, context, why, workers, policy, profile, pprof, report-perf, method, plan, once, split, split-call, retry, re-settle, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, restage-lane, boundary, resume, scale, alloc, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
@@ -2348,8 +2351,14 @@ func loopFace(args []string) int {
 			restartCfg.Exec = pprofServer.Exec
 		}
 		// Deferred after the server close, so the recorder is joined before the socket closes.
+		recorderStore := *path
 		recorder := pprofsock.StartRecorder(ctx, *root, pprofsock.Client(pprofServer.Path()), pprofsock.RecorderConfig{
 			WALPath: filepath.Join(*root, ".tillr", "state.db-wal"),
+			OnPressure: func(breach *pprofsock.PressureBreach) {
+				if err := storelog.RecordPerfPressure(context.WithoutCancel(ctx), recorderStore, breach, time.Now().UTC()); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: could not record perf pressure event: %v\n", err)
+				}
+			},
 		}, func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) })
 		defer recorder.Close()
 	}

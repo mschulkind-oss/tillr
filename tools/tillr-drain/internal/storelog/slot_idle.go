@@ -30,7 +30,10 @@ type SlotIdleFact struct {
 	SessionID     string   `json:"session_id,omitempty"`
 	FreeSlots     int      `json:"free_slots"`
 	ActiveSlots   int      `json:"active_slots"`
+	ActiveWorkers int      `json:"active_workers"`
+	MinLanes      int      `json:"min_lanes"`
 	SlotLimit     int      `json:"slot_limit"`
+	ReadyCount    int      `json:"ready_count"`
 	ReadyItems    []string `json:"ready_items,omitempty"`
 	Reasons       []string `json:"reasons,omitempty"`
 	WaitingOnDisk bool     `json:"waiting_on_disk,omitempty"`
@@ -69,7 +72,9 @@ func RecordSlotIdle(ctx context.Context, storePath, sessionID string, idle bool,
 		if err := json.Unmarshal(last.Payload, &previous); err != nil {
 			return false, err
 		}
-		if previous.WaitingOnDisk == fact.WaitingOnDisk {
+		if previous.WaitingOnDisk == fact.WaitingOnDisk &&
+			previous.MinLanes == fact.MinLanes &&
+			(previous.ActiveWorkers < previous.MinLanes) == (fact.ActiveWorkers < fact.MinLanes) {
 			return false, nil
 		}
 	} else if idle == currentlyIdle {

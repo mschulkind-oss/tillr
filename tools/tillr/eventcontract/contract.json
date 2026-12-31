@@ -304,6 +304,8 @@
         "loop.check.pass",
         "loop.check.repeated-finding",
         "loop.check.unlaunchable",
+        "perf.pressure.breach",
+        "perf.pressure.cleared",
         "review.post_gate.route",
         "review.reader.malformed",
         "review.reader.retry",

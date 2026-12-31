@@ -6762,11 +6762,15 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 	}
 	sort.Strings(readyItems)
 	sort.Strings(reasons)
-	idle := freeSlots > 0 && len(readyItems) > 0
+	minLanes := l.hostPressureMinLanes()
+	idle := (freeSlots > 0 || (minLanes > 0 && activeSlots < minLanes)) && len(readyItems) > 0
 	_, err = l.recordSlotIdle(ctx, idle, SlotIdleFact{
 		FreeSlots:     freeSlots,
 		ActiveSlots:   activeSlots,
+		ActiveWorkers: activeSlots,
+		MinLanes:      minLanes,
 		SlotLimit:     limit,
+		ReadyCount:    len(readyItems),
 		ReadyItems:    readyItems,
 		Reasons:       reasons,
 		WaitingOnDisk: idle && activeSlots > 0 && slotIdleDiskWait(reasons),
