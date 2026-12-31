@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -41,5 +42,82 @@ func TestRecordRunSideDutiesSuppressesWallTimeoutAndAgySpend(t *testing.T) {
 	}
 	if failedCount != 0 {
 		t.Fatalf("SideDutyFailedKind count = %d, want 0", failedCount)
+	}
+}
+
+func TestReadSpendSuppressesExit4WhenHeaderHasUsage(t *testing.T) {
+	dir := t.TempDir()
+	backendsDir := filepath.Join(dir, "backends")
+	adapterDir := filepath.Join(backendsDir, "pi")
+	if err := os.MkdirAll(adapterDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extractor := filepath.Join(adapterDir, "extract-report")
+	script := `#!/bin/sh
+out=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --out) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cat >"$out" <<'EOF'
+# run report
+
+backend: pi
+tokens: 1200
+cost usd: 0.04
+
+---
+RESULT: done
+EOF
+exit 4
+`
+	if err := os.WriteFile(extractor, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	laneDir := filepath.Join(dir, "lane")
+	if err := os.MkdirAll(laneDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "run.log")
+	if err := os.WriteFile(logPath, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code := 0
+	usage, note := readSpend(context.Background(), backendsDir, extractor, "pi", laneDir, logPath, &code, "")
+	if note != "" {
+		t.Fatalf("readSpend note = %q, want empty when exit 4 still extracted usage", note)
+	}
+	if usage == nil || usage.Tokens == nil || *usage.Tokens != 1200 || usage.CostUSD == nil || *usage.CostUSD != 0.04 {
+		t.Fatalf("usage = %+v, want tokens=1200 cost=0.04", usage)
+	}
+
+	// Exit 4 with unknown usage must still report the failure note.
+	unknownScript := `#!/bin/sh
+out=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --out) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cat >"$out" <<'EOF'
+# run report
+
+backend: pi
+tokens: unknown
+cost usd: unknown
+
+---
+EOF
+exit 4
+`
+	if err := os.WriteFile(extractor, []byte(unknownScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	usage2, note2 := readSpend(context.Background(), backendsDir, extractor, "pi", laneDir, logPath, &code, "")
+	if note2 == "" {
+		t.Fatalf("readSpend note = empty, want failure note when exit 4 has no usage (usage=%+v)", usage2)
 	}
 }

@@ -549,11 +549,16 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	if readErr != nil {
 		return run.Record{}, "", Externalf("reading run record output: %v", readErr)
 	}
-	if err != nil && len(out) == 0 {
-		return run.Record{}, "", &runStartError{
-			ExitError: Externalf("%s exec could not run %s: %v: %s", s.RunBin, req.RunID, err, diagnostic).(*ExitError),
-			RunID:     req.RunID,
+	if len(out) == 0 {
+		_ = os.Remove(filepath.Join(dir, RunRecordFile))
+		if err != nil {
+			return run.Record{}, "", &runStartError{
+				ExitError: Externalf("%s exec could not run %s: %v: %s", s.RunBin, req.RunID, err, diagnostic).(*ExitError),
+				RunID:     req.RunID,
+			}
 		}
+		rec, log := missingRunRecord(req, filepath.Join(dir, RunRecordFile), started)
+		return rec, log, nil
 	}
 	rec, log, decodeErr := decodeRunRecord(out)
 	if decodeErr != nil {

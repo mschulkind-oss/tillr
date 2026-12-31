@@ -79,3 +79,24 @@ func TestClosingAnItemBeforeItsRunRecordLeavesTheLoopRunningAndTheItemClosed(t *
 		return nil
 	})
 }
+
+func TestZeroByteRunRecordIsRemovedOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "face")
+	script := "#!/bin/sh\necho 'boom' >&2\nexit 1\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "store.db"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	steps := &ProcessSteps{RunBin: bin, Store: filepath.Join(dir, "store.db"), LaneRoot: filepath.Join(dir, "lanes"), Now: time.Now}
+	rec, log, err := steps.Run(context.Background(), run.Request{RunID: "run-zero", ItemID: "item-a", LaneID: "lane-1", Backend: "claude-build"})
+	if err == nil && ClassifyAttempt(rec, log) != AttemptInterrupted {
+		t.Fatalf("expected runStartError or AttemptInterrupted when face exits with empty stdout; got rec=%+v log=%q", rec, log)
+	}
+	recordPath := filepath.Join(dir, "lanes", ".runs", "run-zero", RunRecordFile)
+	if _, statErr := os.Stat(recordPath); !os.IsNotExist(statErr) {
+		t.Fatalf("zero-byte %s still exists after failure (stat err=%v)", recordPath, statErr)
+	}
+}

@@ -1594,6 +1594,10 @@ func readSpend(ctx context.Context, backendsDir, adapter, backend, laneDir, logP
 		return usage, "reading usage details: " + err.Error()
 	}
 	if runErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 4 && usage != nil && (usage.Tokens != nil || usage.CostUSD != nil) {
+			return usage, ""
+		}
 		return usage, "the extractor answered " + runErr.Error()
 	}
 	if usage == nil {
