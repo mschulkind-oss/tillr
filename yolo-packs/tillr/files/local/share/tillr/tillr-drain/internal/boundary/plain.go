@@ -34,11 +34,31 @@ var plainTargetMetadataFiles = []string{
 // <root> walks in TakePlainBoundary so non-landing repos with large build,
 // dependency, or tool-state trees do not trip the 2 GiB walk cap.
 var defaultPlainRootExcludeDirs = map[string]bool{
-	".git":         true,
-	".venv":        true,
-	"node_modules": true,
-	".yolo":        true,
-	".tillr":       true,
+	".git":          true,
+	".venv":         true,
+	"node_modules":  true,
+	".yolo":         true,
+	".tillr":        true,
+	"target":        true,
+	"dist":          true,
+	"build":         true,
+	"out":           true,
+	"vendor":        true,
+	"venv":          true,
+	".cache":        true,
+	".cargo":        true,
+	".gradle":       true,
+	".next":         true,
+	".nuxt":         true,
+	".svelte-kit":   true,
+	".turbo":        true,
+	"__pycache__":   true,
+	".pytest_cache": true,
+	".mypy_cache":   true,
+	".ruff_cache":   true,
+	".parcel-cache": true,
+	".zig-cache":    true,
+	"zig-out":       true,
 }
 
 // defaultPlainLaneRootExcludeDirs lists loop-managed Tier-2 directories under
@@ -105,7 +125,7 @@ type plainWalkBudget struct {
 func (b *plainWalkBudget) addEntry() error {
 	b.entries++
 	if b.entries > b.maxEntries {
-		return fmt.Errorf("plain boundary walk exceeded %d entries", b.maxEntries)
+		return fmt.Errorf("plain boundary walk exceeded %d entries (tip: for non-landing charters, pass a dedicated empty --root directory)", b.maxEntries)
 	}
 	return nil
 }
@@ -113,7 +133,7 @@ func (b *plainWalkBudget) addEntry() error {
 func (b *plainWalkBudget) addBytes(n int64) error {
 	b.bytes += n
 	if b.bytes > b.maxBytes {
-		return fmt.Errorf("plain boundary walk exceeded %d bytes", b.maxBytes)
+		return fmt.Errorf("plain boundary walk exceeded %d bytes (tip: for non-landing charters, pass a dedicated empty --root directory)", b.maxBytes)
 	}
 	return nil
 }
@@ -337,6 +357,13 @@ func walkPlainTree(ctx context.Context, root string, excludes []string, excludeD
 		des, err := os.ReadDir(dir)
 		if err != nil {
 			return fmt.Errorf("reading directory %s: %w", dir, err)
+		}
+		if excludeDirNames != nil && relPrefix != "" {
+			for _, de := range des {
+				if name := de.Name(); name == "CACHEDIR.TAG" || name == ".nobackup" {
+					return nil
+				}
+			}
 		}
 		for _, de := range des {
 			if ctx.Err() != nil {

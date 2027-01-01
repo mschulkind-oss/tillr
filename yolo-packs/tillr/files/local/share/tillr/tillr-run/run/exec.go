@@ -1595,8 +1595,11 @@ func readSpend(ctx context.Context, backendsDir, adapter, backend, laneDir, logP
 	}
 	if runErr != nil {
 		var exitErr *exec.ExitError
-		if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 4 && usage != nil && (usage.Tokens != nil || usage.CostUSD != nil) {
-			return usage, ""
+		if errors.As(runErr, &exitErr) && usage != nil && (usage.Tokens != nil || usage.CostUSD != nil) {
+			switch exitErr.ExitCode() {
+			case 1, 3, 4, 5, 6:
+				return usage, ""
+			}
 		}
 		return usage, "the extractor answered " + runErr.Error()
 	}
