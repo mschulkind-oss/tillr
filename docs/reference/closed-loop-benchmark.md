@@ -8,6 +8,9 @@ Use a separate reviewer executable with no access to runner logs or arm labels.
 Do not use live treatment adapters before the seat contracts and rung ladder are
 available.
 
+For the live E1 comparisons and Case 1 checkpoint outcomes, see the
+[closed-loop drain pilot replay record](closed-loop-pilot-replay-record.md).
+
 ## Freeze and run
 
 Use `tillr-bench freeze` to create each case. Copy `base_sha` from its `inputs/`
@@ -92,11 +95,12 @@ values as `runner_id` and `reviewer_id` in the manifest, then pass the same
 executables as `--runner` and `--reviewer`:
 
 ```sh
-go -C tools/tillr build -o /tmp/tillr-bench-runner ./cmd/tillr-bench-runner
-go -C tools/tillr build -o /tmp/tillr-bench-reviewer ./cmd/tillr-bench-reviewer
-sha256sum /tmp/tillr-bench-runner /tmp/tillr-bench-reviewer
+adapter_dir=$(mktemp -d)
+go -C tools/tillr build -o "$adapter_dir/tillr-bench-runner" ./cmd/tillr-bench-runner
+go -C tools/tillr build -o "$adapter_dir/tillr-bench-reviewer" ./cmd/tillr-bench-reviewer
+sha256sum "$adapter_dir/tillr-bench-runner" "$adapter_dir/tillr-bench-reviewer"
 tillr-bench closed-loop --manifest manifest.json \
-  --runner /tmp/tillr-bench-runner --reviewer /tmp/tillr-bench-reviewer
+  --runner "$adapter_dir/tillr-bench-runner" --reviewer "$adapter_dir/tillr-bench-reviewer"
 ```
 
 The adapters find `pi` on `PATH` unless `TILLR_BENCH_PI` names an alternate
@@ -232,10 +236,10 @@ an offered landing, not a Case 1 arm.
 
 ```sh
 go -C tools/tillr run ./cmd/tillr-bench closed-loop --manifest "$CHECKPOINT_MANIFEST" --check
-scratch=$(mktemp -d /var/tmp/tillr-checkpoints.XXXXXX)
+replay_dir=$(mktemp -d -p /var/tmp tillr-checkpoints.XXXXXX)
 go -C tools/tillr run ./cmd/tillr-bench closed-loop --manifest "$CHECKPOINT_MANIFEST" \
-  --scratch "$scratch" --store-bin "$STORE_BIN" --runner "$RUNNER" \
-  --reviewer "$REVIEWER" > "$scratch/results.json"
+  --scratch "$replay_dir" --store-bin "$STORE_BIN" --runner "$RUNNER" \
+  --reviewer "$REVIEWER" > "$replay_dir/results.json"
 ```
 
 `--check` prints a status per checkpoint. Invalid pins or stale authorization
