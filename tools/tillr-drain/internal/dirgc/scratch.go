@@ -136,6 +136,12 @@ type scratchCandidate struct {
 // drain-reader files in RunDir, and enforcing per-lane count and total byte
 // retention caps.
 func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSweepReport, error) {
+	var protected protectedPathIndex
+	protected.addAll(opts.ProtectedPaths)
+	return sweepLaneScratch(ctx, opts, protected.contains)
+}
+
+func sweepLaneScratch(ctx context.Context, opts ScratchSweepOptions, pathProtected func(string) bool) (ScratchSweepReport, error) {
 	var rep ScratchSweepReport
 	laneRoots := CollectLaneRoots(opts.Root, opts.LaneRoot)
 	if len(laneRoots) == 0 {
@@ -223,7 +229,7 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 				continue
 			}
 			laneDir := filepath.Join(laneRoot, laneName)
-			if err := scanLaneScratchSubdirs(ctx, laneDir, laneName, opts, &rep, byLane); err != nil {
+			if err := scanLaneScratchSubdirs(ctx, laneDir, laneName, opts, pathProtected, &rep, byLane); err != nil {
 				return rep, err
 			}
 		}
@@ -366,7 +372,7 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 // ctx before every base and run entry, and again after the live-process probe
 // and inside the size walk, so a canceled loop stops the scan without walking
 // the remaining scratch trees. It returns the cancellation error when stopped.
-func scanLaneScratchSubdirs(ctx context.Context, laneDir, laneName string, opts ScratchSweepOptions, rep *ScratchSweepReport, byLane map[string][]scratchCandidate) error {
+func scanLaneScratchSubdirs(ctx context.Context, laneDir, laneName string, opts ScratchSweepOptions, pathProtected func(string) bool, rep *ScratchSweepReport, byLane map[string][]scratchCandidate) error {
 	var bases []string
 	for _, sub := range []string{"scratch", "durable"} {
 		bases = append(bases, filepath.Join(laneDir, sub))
@@ -415,7 +421,7 @@ func scanLaneScratchSubdirs(ctx context.Context, laneDir, laneName string, opts 
 				rep.Skipped = append(rep.Skipped, ScratchSweepEntry{Lane: laneName, RunID: runID, Path: fullPath, Reason: "active-run"})
 				continue
 			}
-			if artifactPathProtected(fullPath, opts.ProtectedPaths) {
+			if pathProtected(fullPath) {
 				rep.Skipped = append(rep.Skipped, ScratchSweepEntry{Lane: laneName, RunID: runID, Path: fullPath, Reason: "proof-referenced"})
 				continue
 			}

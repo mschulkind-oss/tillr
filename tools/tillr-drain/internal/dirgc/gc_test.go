@@ -2,6 +2,7 @@ package dirgc
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1724,5 +1725,185 @@ func TestGCProofReferencedLaneDryRunParityAndWorktreeStrip(t *testing.T) {
 	}
 	if _, err := os.Stat(wtProofFile); err != nil {
 		t.Fatalf("proof-protected file %s was deleted: %v", wtProofFile, err)
+	}
+}
+
+func TestRunDecodesHistoricalProofEventsOnce(t *testing.T) {
+	const history = 96
+	opts, write := terminalArtifactFixture(t, 4)
+	write(func(tx *store.Tx) error {
+		kinds := []string{"item.verdict", "gate.verdict", "drain.gate-verdict"}
+		for i := range history {
+			lane := filepath.Join(opts.LaneRoot, "item-proof-"+strconv.Itoa(i%4))
+			payload := `{"evidence":[` + strconv.Quote(filepath.Join(lane, "proof.report.md")) + `,` +
+				strconv.Quote(filepath.Join(lane, "run-old.log")) + `]}`
+			if _, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES(1, ?, 'item', 'other', ?)`, kinds[i%len(kinds)], payload); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	decoded := 0
+	opts.decodeProofEvent = func(refs map[string]bool, payload []byte) error {
+		decoded++
+		return addProofPayloadRefs(refs, payload)
+	}
+	for pass := range 2 {
+		decoded = 0
+		rep, err := Run(context.Background(), noPendingCheckouts, opts)
+		if err != nil || len(rep.Errors) != 0 || len(rep.PrunedArtifacts) != 0 {
+			t.Fatalf("pass %d: expected no removals or errors, got %+v, %v", pass, rep, err)
+		}
+		protected := 0
+		for _, skip := range rep.Skipped {
+			if skip.Kind == "artifact" && skip.Reason == "proof-referenced" {
+				protected++
+			}
+		}
+		if protected != 8 || decoded != history {
+			t.Fatalf("pass %d: protected %d artifacts and decoded %d rows, want 8 artifacts and %d rows", pass, protected, decoded, history)
+		}
+	}
+}
+
+func TestRunLockedTerminalArtifactProofDelta(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		corrupt bool
+	}{
+		{"cross-object", false},
+		{"corrupt", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, write := terminalArtifactFixture(t, 2)
+			lane := filepath.Join(opts.LaneRoot, "item-proof-0")
+			proof := filepath.Join(lane, "proof.report.md")
+			sibling := filepath.Join(lane, "run-old.log")
+			laterProof := filepath.Join(opts.LaneRoot, "item-proof-1", "proof.report.md")
+			scratchProof := seedLaneScratch(t, opts.LaneRoot, "item-proof-0", "run-proof", 10, 48*time.Hour, opts.Now)
+			opts.MaxLaneScratchRunsSet = true // Without proof protection, the sweep removes this run.
+			inserted := false
+			decoded := 0
+			opts.decodeProofEvent = func(refs map[string]bool, payload []byte) error {
+				decoded++
+				return addProofPayloadRefs(refs, payload)
+			}
+			opts.HasLiveProcess = func(path string) bool {
+				if path != lane || inserted {
+					return false
+				}
+				inserted = true // The baseline is complete, and the lane recheck has not started.
+				write(func(tx *store.Tx) error {
+					payload := `{"evidence":[` + strconv.Quote(proof) + `,` + strconv.Quote(laterProof) + `,` + strconv.Quote(scratchProof) + `]}`
+					if tc.corrupt {
+						if _, err := tx.Exec(`DROP INDEX idx_events_payload_run_id`); err != nil {
+							return err
+						}
+						payload = `{"evidence":` // Simulate an unreadable verdict in the log.
+					}
+					_, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES(1, 'drain.gate-verdict', 'gate', 'unrelated-gate', ?)`, payload)
+					return err
+				})
+				return false
+			}
+			rep, err := Run(context.Background(), noPendingCheckouts, opts)
+			if !inserted {
+				t.Fatal("did not inject verdict after baseline")
+			}
+			for _, path := range []string{proof, laterProof, scratchProof} {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("proof path %s did not survive: %v", path, err)
+				}
+			}
+			_, siblingErr := os.Stat(sibling)
+			if tc.corrupt {
+				if !strings.Contains(strings.Join(append(rep.Errors, fmt.Sprint(err)), " "), "decoding proof event") || siblingErr != nil || len(rep.PrunedArtifacts) != 0 {
+					t.Fatalf("corrupt proof did not fail closed: sibling stat=%v, errors=%v, err=%v, pruned=%v", siblingErr, rep.Errors, err, rep.PrunedArtifacts)
+				}
+			} else if err != nil || len(rep.Errors) != 0 || !os.IsNotExist(siblingErr) || decoded != 1 {
+				t.Fatalf("cross-object proof delta: sibling stat=%v, decoded=%d want 1, errors=%v, err=%v", siblingErr, decoded, rep.Errors, err)
+			}
+		})
+	}
+}
+
+func terminalArtifactFixture(t *testing.T, lanes int) (Options, func(func(*store.Tx) error)) {
+	t.Helper()
+	root, storePath, env := initTestRepo(t)
+	opts := Options{
+		Root: root, Store: storePath, GitEnv: env, LaneRoot: filepath.Join(root, ".tillr", "items"),
+		Now: time.Now().UTC(), RetainAgeSet: true, SkipKnownItemWorktrees: true,
+	}
+	ctx := context.Background()
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	write := func(fn func(*store.Tx) error) {
+		t.Helper()
+		if err := s.WriteTx(ctx, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(func(tx *store.Tx) error {
+		for i := range lanes {
+			id := "item-proof-" + strconv.Itoa(i)
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES(?, ?, 'in-queue', 1)`, id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, id); err != nil {
+				return err
+			}
+			lane := filepath.Join(opts.LaneRoot, id)
+			if err := os.MkdirAll(lane, 0o755); err != nil {
+				return err
+			}
+			for _, name := range []string{"proof.report.md", "run-old.log"} {
+				path := filepath.Join(lane, name)
+				if err := os.WriteFile(path, []byte(name), 0o644); err != nil {
+					return err
+				}
+				old := opts.Now.Add(-48 * time.Hour)
+				if err := os.Chtimes(path, old, old); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	return opts, write
+}
+
+func TestArtifactPathProtectedParity(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, ref string
+		want            bool
+	}{
+		{"exact", "/a/b", "/a/b", true},
+		{"ancestor", "/a/b", "/a", true},
+		{"descendant", "/a/b", "/a/b/c", true},
+		{"sibling-prefix", "/a/b", "/a/bc", false},
+		{"root", "/", "/a/b", true},
+		{"root-ancestor", "/a/b", "/", true},
+		{"relative-in-middle", "/a/b/c/d", "b/c", true},
+		{"relative-descendant", "/a/b/c", "b/c/d", true},
+		{"relative-repeated-component", "/a/b/b/c", "b/c", true},
+		{"relative-component-mismatch", "/a/b/c", "b/d", false},
+		{"relative-dot", "/a/b", ".", false},
+		{"relative-dot-exact", ".", ".", true},
+		{"relative-parent", "../a/b", "../a", true},
+		{"absolute-ref-relative-candidate", "a/b", "/a/b", false},
+		{"clean-candidate", "/a/x/../b", "/a/b", true},
+		{"unclean-ref-is-not-exact", "/a/b", "/a/x/../b", false},
+		{"unclean-ref-ancestor", "/a/b/c", "/a/x/../b", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var index protectedPathIndex
+			index.addAll(map[string]bool{tc.ref: true, "/unrelated/path": true})
+			if got := index.contains(tc.path); got != tc.want {
+				t.Errorf("artifactPathProtected(%q, %q) = %t, want %t", tc.path, tc.ref, got, tc.want)
+			}
+		})
 	}
 }

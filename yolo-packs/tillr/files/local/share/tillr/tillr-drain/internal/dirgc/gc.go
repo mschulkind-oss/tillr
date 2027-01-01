@@ -97,6 +97,7 @@ type Options struct {
 	AsyncRemove                        func(trashRoot, batchDir string)
 	// The drain owns worktree collection for known items in its configured LaneRoot.
 	SkipKnownItemWorktrees bool
+	decodeProofEvent       func(map[string]bool, []byte) error
 }
 
 // Entry records one inspected directory that was pruned (or would be pruned in
@@ -185,7 +186,8 @@ type storeSnapshot struct {
 	activeLanes        map[string]bool
 	activeRuns         map[string]bool
 	runItem            map[string]string
-	proofArtifactRefs  map[string]bool
+	mutableProofPaths  protectedPathIndex
+	proofEvents        *proofEventAccumulator
 }
 
 // PendingCheckoutReader returns item lanes whose pending work still needs its checkout.
@@ -244,7 +246,8 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 
 	opts.Store = storePath
 	opts.Now = now
-	snap, err := readStoreSnapshot(ctx, pending, storePath, opts.ActiveLanes, opts.ActiveRuns, "")
+	proofEvents := proofEventAccumulator{decode: opts.decodeProofEvent}
+	snap, err := proofEvents.readStoreSnapshot(ctx, pending, storePath, opts.ActiveLanes, opts.ActiveRuns, "")
 	if err != nil {
 		return Report{}, err
 	}
@@ -308,6 +311,9 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 			return rep, ctx.Err()
 		}
 		_, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, optionsForRoot(laneRoot), overWorktreeBudget, usageByRoot[laneRoot], &budgetCandidates, &rep, &prunedTotal, withinBudget)
+		if proofEvents.err != nil {
+			return rep, proofEvents.err
+		}
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
 		}
@@ -342,10 +348,13 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 					rep.DeferredCount++
 					continue
 				}
-				removed, err := pruneGCEntry(ctx, pending, root, candidate.laneRoot, optionsForRoot(candidate.laneRoot), Entry{
+				removed, err := pruneGCEntry(ctx, pending, &proofEvents, root, candidate.laneRoot, optionsForRoot(candidate.laneRoot), Entry{
 					Kind: "worktree", Name: candidate.name, Path: candidate.path,
 					Reason: candidate.reason, Bytes: candidate.bytes, ModTime: candidate.modTime,
 				}, true, &rep, &prunedTotal)
+				if proofEvents.err != nil {
+					return rep, proofEvents.err
+				}
 				if err != nil {
 					rep.Errors = append(rep.Errors, err.Error())
 					continue
@@ -379,7 +388,6 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 		LaneRoot:          opts.LaneRoot,
 		ActiveRuns:        snap.activeRuns,
 		ProtectedLanes:    snap.activeItems,
-		ProtectedPaths:    snap.proofArtifactRefs,
 		HasLiveProcess:    opts.HasLiveProcess,
 		RetainAge:         retainAge,
 		MaxRunsPerLane:    opts.MaxLaneScratchRuns,
@@ -396,7 +404,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	if budgetExhausted {
 		scratchOpts.DryRun = true
 	}
-	scratchRep, err := SweepLaneScratch(ctx, scratchOpts)
+	scratchRep, err := sweepLaneScratch(ctx, scratchOpts, snap.artifactPathProtected)
 	if err != nil {
 		rep.Errors = append(rep.Errors, err.Error())
 	} else if budgetExhausted {
@@ -618,7 +626,10 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	return rep, nil
 }
 
-func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, storePath string, extraActiveLanes, extraActiveRuns map[string]bool, lane string) (*storeSnapshot, error) {
+func (events *proofEventAccumulator) readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, storePath string, extraActiveLanes, extraActiveRuns map[string]bool, lane string) (*storeSnapshot, error) {
+	if events.err != nil {
+		return nil, events.err
+	}
 	snap := &storeSnapshot{
 		activeItems:        map[string]bool{},
 		queuedItems:        map[string]bool{},
@@ -628,7 +639,7 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 		activeLanes:        map[string]bool{},
 		activeRuns:         map[string]bool{},
 		runItem:            map[string]string{},
-		proofArtifactRefs:  map[string]bool{},
+		proofEvents:        events,
 	}
 	for k, v := range extraActiveLanes {
 		if v {
@@ -647,6 +658,9 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 	}
 	defer s.Close()
 
+	mutableRefs := map[string]bool{}
+	var delta map[string]bool
+	var watermark int64
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		// Reuse the same ownership rules at deletion, reading only this lane.
 		rowsForLane := func(query, filter string) (*sql.Rows, error) {
@@ -808,7 +822,7 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 				if itemID != "" {
 					snap.runItem[runID] = itemID
 				}
-				if err := addProofArtifactRefs(snap.proofArtifactRefs, artifactRefs); err != nil {
+				if err := addProofArtifactRefs(mutableRefs, artifactRefs); err != nil {
 					rows.Close()
 					return fmt.Errorf("dirgc: decoding artifact refs for %s: %w", runID, err)
 				}
@@ -877,29 +891,6 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 		unsettledItems := map[string]bool{}
 
 		// Live or interrupted node runs protect non-terminal lanes and runs.
-		if hasTable(r, "events") && hasColumn(r, "events", "payload") {
-			rows, err := r.Query(`SELECT payload FROM events WHERE kind IN ('item.verdict', 'gate.verdict', 'drain.gate-verdict')`)
-			if err != nil {
-				return fmt.Errorf("dirgc: querying proof events: %w", err)
-			}
-			for rows.Next() {
-				var payload []byte
-				if err := rows.Scan(&payload); err != nil {
-					rows.Close()
-					return err
-				}
-				if err := addProofPayloadRefs(snap.proofArtifactRefs, payload); err != nil {
-					rows.Close()
-					return fmt.Errorf("dirgc: decoding proof event: %w", err)
-				}
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-		}
-
 		if hasTable(r, "node_runs") {
 			rows, err := rowsForLane(`SELECT COALESCE(item_id, ''), COALESCE(run_id, ''), COALESCE(outcome, '') FROM node_runs`, ` WHERE item_id = ?`)
 			if err != nil {
@@ -993,11 +984,21 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 			}
 			rows.Close()
 		}
-		return nil
+		var err error
+		delta, watermark, err = events.readDelta(r)
+		if err != nil {
+			// A later phase (such as the scratch sweep) must not delete paths
+			// whose event-backed protection could not be determined.
+			events.err = err
+		}
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	events.paths.addAll(delta)
+	events.watermark = watermark
+	snap.mutableProofPaths.addAll(mutableRefs)
 	return snap, nil
 }
 
@@ -1214,7 +1215,7 @@ func gcLaneRoot(
 			// Even while the terminal lane directory stays within retention, reclaim its
 			// clean worktree checkout immediately so worktrees do not accumulate.
 			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
-				if artifactPathProtected(wtPath, snap.proofArtifactRefs) {
+				if snap.artifactPathProtected(wtPath) {
 					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "proof-referenced", ModTime: modTime})
 					continue
 				}
@@ -1239,10 +1240,10 @@ func gcLaneRoot(
 			continue
 		}
 
-		if artifactPathProtected(fullPath, snap.proofArtifactRefs) {
+		if snap.artifactPathProtected(fullPath) {
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "proof-referenced", Bytes: dirBytes(fullPath), ModTime: modTime})
 			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
-				if artifactPathProtected(wtPath, snap.proofArtifactRefs) {
+				if snap.artifactPathProtected(wtPath) {
 					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "proof-referenced", ModTime: modTime})
 				} else {
 					dirty, statusErr := isWorktreeDirty(ctx, wtPath, opts.GitEnv)
@@ -1313,25 +1314,31 @@ func gcLaneRoot(
 	})
 
 	removedAnyWT := false
-	prune := func(entry Entry, hasWT bool) {
+	prune := func(entry Entry, hasWT bool) error {
 		if !withinBudget() {
 			rep.DeferredCount++
-			return
+			return nil
 		}
-		removed, err := pruneGCEntry(ctx, pending, root, laneRoot, opts, entry, hasWT, rep, prunedTotal)
+		removed, err := pruneGCEntry(ctx, pending, snap.proofEvents, root, laneRoot, opts, entry, hasWT, rep, prunedTotal)
 		if err != nil {
+			if snap.proofEvents.err != nil {
+				return err
+			}
 			rep.Errors = append(rep.Errors, err.Error())
-			return
+			return nil
 		}
 		if removed && hasWT {
 			removedAnyWT = true
 		}
+		return nil
 	}
 	for _, c := range candidates {
 		if ctx.Err() != nil {
 			return removedAnyWT, ctx.Err()
 		}
-		prune(Entry{Kind: "lane", Name: c.name, Path: c.path, Reason: c.reason, ModTime: c.modTime}, c.hasWT)
+		if err := prune(Entry{Kind: "lane", Name: c.name, Path: c.path, Reason: c.reason, ModTime: c.modTime}, c.hasWT); err != nil {
+			return removedAnyWT, err
+		}
 	}
 
 	// Reclaim clean idle and terminal worktrees oldest-first while preserving
@@ -1350,7 +1357,9 @@ func gcLaneRoot(
 		if ctx.Err() != nil {
 			return removedAnyWT, ctx.Err()
 		}
-		prune(Entry{Kind: "worktree", Name: c.name, Path: c.wtPath, Reason: c.reason, ModTime: c.modTime}, true)
+		if err := prune(Entry{Kind: "worktree", Name: c.name, Path: c.wtPath, Reason: c.reason, ModTime: c.modTime}, true); err != nil {
+			return removedAnyWT, err
+		}
 	}
 	return removedAnyWT, nil
 }
@@ -1358,6 +1367,7 @@ func gcLaneRoot(
 func pruneGCEntry(
 	ctx context.Context,
 	pending PendingCheckoutReader,
+	proofEvents *proofEventAccumulator,
 	root, laneRoot string,
 	opts Options,
 	entry Entry,
@@ -1384,7 +1394,7 @@ func pruneGCEntry(
 			unlock()
 			return false, err
 		}
-		reason, err := recheckLane(ctx, pending, opts, dir, entry, hasWT)
+		reason, err := proofEvents.recheckLane(ctx, pending, opts, dir, entry, hasWT)
 		if err != nil {
 			return fail(fmt.Errorf("rechecking %s: %w", entry.Path, err))
 		}
@@ -1445,15 +1455,15 @@ func pruneGCEntry(
 
 // recheckLane runs with the collection lock held through removal. A claim
 // either committed before this read or will wait for a later dispatch pass.
-func recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Options, dir string, entry Entry, hasWT bool) (string, error) {
-	fresh, err := readStoreSnapshot(ctx, pending, opts.Store, nil, nil, entry.Name)
+func (events *proofEventAccumulator) recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Options, dir string, entry Entry, hasWT bool) (string, error) {
+	fresh, err := events.readStoreSnapshot(ctx, pending, opts.Store, nil, nil, entry.Name)
 	if err != nil {
 		return "", err
 	}
 	if fresh.activeLanes[entry.Name] || (opts.SkipKnownItemWorktrees && fresh.activeItems[entry.Name]) {
 		return "active-lane", nil
 	}
-	if artifactPathProtected(entry.Path, fresh.proofArtifactRefs) {
+	if fresh.artifactPathProtected(entry.Path) {
 		return "proof-referenced", nil
 	}
 	budgetReclaim := entry.Reason == "disk-budget-idle-worktree" && (fresh.budgetReclaimItems[entry.Name] || strings.HasPrefix(entry.Name, "desk-"))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -147,45 +148,140 @@ func addProtectedArtifactPath(dst map[string]bool, ref string) {
 	}
 }
 
-func artifactPathProtected(path string, protected map[string]bool) bool {
-	path = filepath.Clean(path)
-	for ref := range protected {
-		if !filepath.IsAbs(ref) {
-			if path == ref || relativePathOverlap(path, ref) {
-				return true
+// proofEventAccumulator belongs to one Run. Only append-only event refs survive
+// across snapshots; run artifact refs are rebuilt from each fresh transaction.
+type proofEventAccumulator struct {
+	paths     protectedPathIndex
+	watermark int64
+	decode    func(map[string]bool, []byte) error
+	err       error
+}
+
+func (events *proofEventAccumulator) readDelta(r *store.Reader) (map[string]bool, int64, error) {
+	var hasEvents bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events')`).Scan(&hasEvents); err != nil {
+		return nil, 0, fmt.Errorf("dirgc: checking proof event table: %w", err)
+	}
+	if !hasEvents {
+		return nil, events.watermark, nil
+	}
+	var watermark int64
+	if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&watermark); err != nil {
+		return nil, 0, fmt.Errorf("dirgc: reading proof event watermark: %w", err)
+	}
+	if watermark == events.watermark {
+		return nil, watermark, nil
+	}
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind IN ('item.verdict', 'gate.verdict', 'drain.gate-verdict') AND seq > ?`, events.watermark)
+	if err != nil {
+		return nil, 0, fmt.Errorf("dirgc: querying proof events: %w", err)
+	}
+	defer rows.Close()
+	decode := events.decode
+	if decode == nil {
+		decode = addProofPayloadRefs
+	}
+	delta := map[string]bool{}
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, 0, fmt.Errorf("dirgc: reading proof event: %w", err)
+		}
+		if err := decode(delta, payload); err != nil {
+			return nil, 0, fmt.Errorf("dirgc: decoding proof event: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("dirgc: reading proof events: %w", err)
+	}
+	return delta, watermark, nil
+}
+
+func (snap *storeSnapshot) artifactPathProtected(path string) bool {
+	return snap.proofEvents.paths.contains(path) || snap.mutableProofPaths.contains(path)
+}
+
+type protectedPathIndex struct {
+	exact             map[string]bool
+	absoluteRefs      map[string]bool
+	absoluteAncestors map[string]bool
+	relative          relativePathNode
+}
+
+type relativePathNode struct {
+	children map[string]*relativePathNode
+	end      bool
+}
+
+func (index *protectedPathIndex) addAll(refs map[string]bool) {
+	if len(refs) == 0 {
+		return
+	}
+	if index.exact == nil {
+		index.exact = make(map[string]bool, len(refs))
+		index.absoluteRefs = map[string]bool{}
+		index.absoluteAncestors = map[string]bool{}
+	}
+	for ref := range refs {
+		if index.exact[ref] {
+			continue
+		}
+		index.exact[ref] = true
+		if filepath.IsAbs(ref) {
+			path := filepath.Clean(ref)
+			index.absoluteRefs[path] = true
+			for parent := filepath.Dir(path); parent != path; path, parent = parent, filepath.Dir(parent) {
+				if index.absoluteAncestors[parent] {
+					break
+				}
+				index.absoluteAncestors[parent] = true
 			}
 			continue
 		}
-		if path == ref || pathWithin(path, ref) || pathWithin(ref, path) {
-			return true
+		node := &index.relative
+		for _, part := range splitPathComponents(ref) {
+			if node.children == nil {
+				node.children = map[string]*relativePathNode{}
+			}
+			if node.children[part] == nil {
+				node.children[part] = &relativePathNode{}
+			}
+			node = node.children[part]
 		}
+		node.end = true
 	}
-	return false
 }
 
-func pathWithin(parent, child string) bool {
-	rel, err := filepath.Rel(parent, child)
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func relativePathOverlap(absolute, relative string) bool {
-	absParts := splitPathComponents(absolute)
-	relParts := splitPathComponents(relative)
-	if len(relParts) == 0 {
+func (index *protectedPathIndex) contains(path string) bool {
+	if len(index.exact) == 0 {
 		return false
 	}
-	for start := 0; start < len(absParts); start++ {
-		tail := absParts[start:]
-		limit := min(len(tail), len(relParts))
-		match := true
-		for i := 0; i < limit; i++ {
-			if tail[i] != relParts[i] {
-				match = false
-				break
+	path = filepath.Clean(path)
+	if index.exact[path] || index.absoluteAncestors[path] {
+		return true
+	}
+	if filepath.IsAbs(path) && len(index.absoluteRefs) != 0 {
+		for child, parent := path, filepath.Dir(path); parent != child; child, parent = parent, filepath.Dir(parent) {
+			if index.absoluteRefs[parent] {
+				return true
 			}
 		}
-		if match {
-			return true
+	}
+	if len(index.relative.children) != 0 {
+		parts := splitPathComponents(path)
+		// A relative reference can start at any component. Either it or
+		// the candidate's remaining components may be the shorter prefix.
+		for start := range parts {
+			node := &index.relative
+			for i := start; i < len(parts); i++ {
+				node = node.children[parts[i]]
+				if node == nil {
+					break
+				}
+				if node.end || i == len(parts)-1 {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -232,7 +328,7 @@ func pruneTerminalItemArtifacts(
 			return nil
 		}
 		defer unlock()
-		fresh, err := readStoreSnapshot(ctx, pending, opts.Store, nil, nil, laneID)
+		fresh, err := snap.proofEvents.readStoreSnapshot(ctx, pending, opts.Store, nil, nil, laneID)
 		if err != nil {
 			return err
 		}
@@ -256,7 +352,7 @@ func pruneTerminalItemArtifacts(
 			continue
 		}
 		entry := candidate.entry
-		if artifactPathProtected(entry.Path, snap.proofArtifactRefs) {
+		if snap.artifactPathProtected(entry.Path) {
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "artifact", Name: entry.Name, Path: entry.Path, Reason: "proof-referenced", Bytes: entry.Bytes, ModTime: entry.ModTime})
 			continue
 		}
