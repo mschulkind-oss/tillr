@@ -1794,6 +1794,15 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	if subphases != nil {
 		tick.PassSubphase = subphases.enter
 	}
+	var refusedRetryVersions map[string]int64
+	if plans != nil {
+		tick.ObserveRefusedRetryVersion = func(decisionID string, requestedAt int64) {
+			if refusedRetryVersions == nil {
+				refusedRetryVersions = make(map[string]int64)
+			}
+			refusedRetryVersions[decisionID] = requestedAt
+		}
+	}
 	envs, err := planDefinitionWith(ctx, readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
 	if err != nil {
 		return err
@@ -1804,6 +1813,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err := json.Unmarshal(env.Payload, &decisions[i]); err != nil {
 			return err
 		}
+		decisions[i].RetryRequestedAt = refusedRetryVersions[env.ID]
 		if onlyItem == "" && (decisions[i].Action == ActionDispatch || decisions[i].Action == ActionRetry) {
 			needContentVersions = true
 		}
@@ -4755,6 +4765,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	hostPressureClaims := map[string]bool{}
 	var coordEpoch uint64
 	var passSignals int64
+	var planGCGen int64
 	var disposition readiness.QueueDisposition
 	protectedWorktrees := map[string]bool{}
 	defer l.releasePlannedWorktrees(protectedWorktrees)
@@ -4770,6 +4781,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		defer endPlan()
 		defer endPlanTotal()
 		disposition = readiness.QueueDisposition{}
+		// Sample before the planner reads the cached worktree snapshot. A GC
+		// refresh during planning must invalidate even a newly captured wait.
+		planGCGen = l.actors.GCGen.Load()
 		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass, &disposition, false)
 		if err != nil {
 			return nil, nil, err
@@ -4781,7 +4795,8 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err != nil {
 		return "", err
 	}
-	if err := l.withdrawRefusedRetries(ctx, plans); err != nil {
+	plannerChanged, err := l.withdrawRefusedRetries(ctx, plans)
+	if err != nil {
 		return "", err
 	}
 	if !l.nonLanding {
@@ -4797,12 +4812,13 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			if err != nil {
 				return "", err
 			}
-			if changed {
-				plans, leases, err = plan(ctx, at, &timing.TickID)
-				if err != nil {
-					return "", err
-				}
-			}
+			plannerChanged = plannerChanged || changed
+		}
+	}
+	if plannerChanged {
+		plans, leases, err = plan(ctx, at, &timing.TickID)
+		if err != nil {
+			return "", err
 		}
 	}
 	if err := l.reconcileWhaleEscalations(ctx, plans, at); err != nil {
@@ -5346,7 +5362,11 @@ plans:
 		// A quiet pass can wait on the same fingerprint as an idle pass, but
 		// must run reconciliation again when the proof ends or a trigger is due.
 		state := l.captureWaitState(ctx, holds, at, true)
+		if l.actors.GCGen.Load() != planGCGen {
+			return "", nil
+		}
 		if state != nil {
+			state.gcGen = planGCGen
 			l.setIdleState(state)
 			l.rememberIdleDisposition(disposition)
 			defer l.setIdleState(nil)

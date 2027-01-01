@@ -172,7 +172,8 @@ func supersedableCandidates(r *store.Reader) ([]supersession, error) {
 // and resets the lane to the trunk when the lane is still this candidate's, then records the
 // candidate superseded, ends its run's examination and clears any superseded fault in one
 // transaction. The plan then reads the retry as it reads any other: the item is dispatched
-// fresh on the latest trunk. A pass with nothing to supersede writes nothing.
+// fresh on the latest trunk. The result reports planner-visible changes, including a lane
+// claim/reset even if the retry changes before supersession can be recorded.
 func (l *Loop) supersedeRetriedCandidates(ctx context.Context) (bool, error) {
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
@@ -203,11 +204,11 @@ func (l *Loop) supersedeRetriedCandidates(ctx context.Context) (bool, error) {
 		if l.isRunActive(s.work.Decision.RunRequest.RunID) {
 			continue
 		}
-		applied, err := l.supersedeCandidate(ctx, s)
+		candidateChanged, err := l.supersedeCandidate(ctx, s)
+		changed = changed || candidateChanged
 		if err != nil {
 			return changed, err
 		}
-		changed = changed || applied
 	}
 	return changed, nil
 }
@@ -320,7 +321,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) (bool, er
 					return restoreClaimedLane(tx, lane, runID, prevState, prevRunID, prevUntil, l.cfg.Now().UTC())
 				})
 			}
-			return false, err
+			return true, err
 		}
 	}
 	applied := false
@@ -375,7 +376,8 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) (bool, er
 		return nil
 	})
 	if err != nil || !applied {
-		return false, err
+		// Restoring the lease cannot undo a reset of the lane worktree.
+		return willReset, err
 	}
 	where := "lane " + lane + " reset to " + shortSHA(trunk)
 	if record.LaneReset == "" {

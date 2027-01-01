@@ -3283,6 +3283,9 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 		if err != nil {
 			return nil, nil, err
 		}
+		if tick.ObserveRefusedRetryVersion != nil && decision.RetryRequestedAt != 0 {
+			tick.ObserveRefusedRetryVersion(env.ID, decision.RetryRequestedAt)
+		}
 		emitPlanCandidate(ctx, decision)
 		decisions = append(decisions, env)
 		decided = append(decided, idx)

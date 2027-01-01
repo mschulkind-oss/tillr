@@ -43,6 +43,7 @@ type idlePlanState struct {
 	greenSHA           string
 	greenProof         string
 	docsGen            int64
+	gcGen              int64
 	lanes              []string
 	policies           []string
 	held               map[string]string
@@ -1015,6 +1016,9 @@ func (l *Loop) idleUnchangedReason(ctx context.Context, at time.Time) (bool, str
 	}
 	if l.heavyInFlight() != idle.heavyInFlight {
 		return false, "heavy-state-changed"
+	}
+	if idle.heavyInFlight && l.actors.GCGen.Load() != idle.gcGen {
+		return false, "gc-generation-changed"
 	}
 	if l.hasStageFaults() {
 		return false, "stage-faults"

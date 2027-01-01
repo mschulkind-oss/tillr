@@ -343,3 +343,53 @@ func TestPassDoesNotReplanWhenRetryCandidateCannotBeSuperseded(t *testing.T) {
 		t.Fatalf("planner ran %d times for an unchanged retry candidate, want 1", plans)
 	}
 }
+
+func TestPassReplansWhenLaneResetOutlivesRetrySupersession(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id='item-b'`, StateBlocked)
+		return err
+	})
+	var retryID string
+	trunk := runGit(t, f.root, "rev-parse", TrunkRef)
+	var plans int
+	hook := func() {
+		plans++
+		if plans == 1 {
+			// Authorize after inline maintenance, so the first plan sees a pending retry.
+			retryID = authorizeFixtureRetry(t, f, l, c)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				// Invalidate the retry at the lane claim, between the two supersession
+				// checks, without relying on goroutine scheduling.
+				_, err := tx.Exec(`CREATE TRIGGER invalidate_retry_at_lane_claim AFTER UPDATE OF leased_until ON lanes
+					WHEN NEW.lane_id = 'lane-1' AND NEW.leased_until IS NULL
+					BEGIN DELETE FROM retries WHERE item_id='item-a'; END`)
+				return err
+			})
+		}
+		if plans == 2 {
+			if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != trunk {
+				t.Fatalf("second plan saw lane HEAD %s, want reset to %s", got, trunk)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var retries, superseded int
+				if err := r.QueryRow(`SELECT (SELECT COUNT(*) FROM retries WHERE retry_id=?),
+					(SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?)`, retryID, candidateSupersededKind, c.RunID).Scan(&retries, &superseded); err != nil {
+					return err
+				}
+				if retries != 0 || superseded != 0 {
+					t.Fatalf("before the second plan: retries=%d supersession records=%d, want neither", retries, superseded)
+				}
+				return nil
+			})
+		}
+	}
+	planningPassStarted.Store(&hook)
+	defer planningPassStarted.Store(nil)
+	if _, err := l.passMode(context.Background(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 2 {
+		t.Fatalf("planner ran %d times after a lane reset without supersession, want 2", plans)
+	}
+}

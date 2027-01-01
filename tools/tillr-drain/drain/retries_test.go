@@ -494,8 +494,8 @@ func TestWithdrawRefusedRetryAutomaticallyAndReplacementIsNoOp(t *testing.T) {
 			replacedAt.UnixMilli(), "replacement", "retry-refused")
 		return err
 	})
-	if err := l.withdrawRefusedRetries(ctx, []plannedApplication{refusedRetryDecision(id, at)}); err != nil {
-		t.Fatal(err)
+	if changed, err := l.withdrawRefusedRetries(ctx, []plannedApplication{refusedRetryDecision(id, at)}); err != nil || changed {
+		t.Fatalf("stale withdrawal: changed=%v err=%v", changed, err)
 	}
 	s, err := store.Open(ctx, f.storePath, true)
 	if err != nil {
@@ -530,8 +530,8 @@ func TestWithdrawRefusedRetryAutomaticallyAndReplacementIsNoOp(t *testing.T) {
 			at.UnixMilli(), "why", "retry-refused")
 		return err
 	})
-	if err := l.withdrawRefusedRetries(ctx, []plannedApplication{refusedRetryDecision(id, at)}); err != nil {
-		t.Fatal(err)
+	if changed, err := l.withdrawRefusedRetries(ctx, []plannedApplication{refusedRetryDecision(id, at)}); err != nil || !changed {
+		t.Fatalf("committed withdrawal: changed=%v err=%v", changed, err)
 	}
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		rows, err := runhistory.ReadRetries(r)
@@ -565,5 +565,47 @@ func TestWithdrawRefusedRetryAutomaticallyAndReplacementIsNoOp(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPassReplansAfterWithdrawingRefusedRetry(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	at := l.cfg.Now()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		const runID = "run-judged"
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at)
+			VALUES(?, 'item-a', 'lane-1', 'fixture', ?, 0, ?, ?)`, runID, run.StateExited, at.UnixMilli(), at.UnixMilli()); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, GateVerdictKind, runID, map[string]string{"result": "fail"}, at); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO retries(retry_id, item_id, supersedes_run_id, requested_by, reason, requested_at)
+			VALUES ('retry-judged', 'item-a', ?, 'owner', 'why', ?)`, runID, at.UnixMilli())
+		return err
+	})
+	if d := planFor(t, l, "item-a"); d.Action != ActionHold || d.Reason != ReasonRetryJudged || d.RetryID != "retry-judged" || d.RetryRequestedAt != at.UnixMilli() {
+		t.Fatalf("expected a refused retry, got %+v", d)
+	}
+	var plans int
+	hook := func() {
+		plans++
+		if plans == 2 {
+			fixtureRead(t, f, func(r *store.Reader) error {
+				retries, err := runhistory.ReadRetries(r)
+				if _, ok := retries["item-a"]; ok {
+					t.Fatal("second plan still sees the refused retry as active")
+				}
+				return err
+			})
+		}
+	}
+	planningPassStarted.Store(&hook)
+	defer planningPassStarted.Store(nil)
+	if _, err := l.passMode(context.Background(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 2 {
+		t.Fatalf("planner ran %d times after a committed withdrawal, want 2", plans)
 	}
 }

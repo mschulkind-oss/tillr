@@ -1358,7 +1358,7 @@ func TestIdleStateCapturedWithCommentsSettings(t *testing.T) {
 }
 
 func TestPausedHeavyWaitReplansOnlyOnChangedInputs(t *testing.T) {
-	for _, wake := range []string{"heavy completion", "resume", "item change"} {
+	for _, wake := range []string{"heavy completion", "resume", "item change", "GC pass signal"} {
 		t.Run(wake, func(t *testing.T) {
 			f, l := passFixture(t, "pilot-root")
 			l.cfg.ExitWhenDrained = false
@@ -1366,7 +1366,7 @@ func TestPausedHeavyWaitReplansOnlyOnChangedInputs(t *testing.T) {
 			l.cfg.StorePollInterval = time.Second
 			now := l.cfg.Now().UTC()
 			l.cfg.Now = func() time.Time { return now }
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				if err := heavy.ReplaceRoadmapMilestones(tx, nil, []heavy.RoadmapMilestone{{ID: "ms-pilot", Heading: "Pilot", RoadmapFile: "docs/roadmap.md", Position: 1}}); err != nil {
@@ -1410,6 +1410,15 @@ func TestPausedHeavyWaitReplansOnlyOnChangedInputs(t *testing.T) {
 						if _, err := runtimeconfig.SetDispatchPilot(ctx, f.storePath, pilot, "test", now, false); err != nil {
 							t.Fatal(err)
 						}
+					case "GC pass signal":
+						fixtureWrite(t, f, func(tx *store.Tx) error {
+							_, err := tx.Append(event.Event{Kind: worktreeCollectedKind, ObjectType: "item", Payload: []byte(`{}`), At: now})
+							return err
+						})
+						l.actors.GCGen.Add(1)
+						// Send exactly the pass wake that GC emits, without a relay or timer wake.
+						l.actors.SignalPass()
+						return make(chan time.Time), func() {}
 					case "item change":
 						fixtureWrite(t, f, func(tx *store.Tx) error {
 							title := "edited during heavy proof"

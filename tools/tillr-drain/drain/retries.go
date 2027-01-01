@@ -1169,7 +1169,7 @@ func recordBuildRetry(ctx context.Context, tx *store.Tx, req RetryRequest, retry
 // withdrawRefusedRetries withdraws each authorization this pass's plan refused with
 // retry_refused (design section 8.7): one event per refused instance, naming its version and
 // keeping its refusal text. It never supplies an acknowledgment. A replaced instance is no-op.
-func (l *Loop) withdrawRefusedRetries(ctx context.Context, plans []plannedApplication) error {
+func (l *Loop) withdrawRefusedRetries(ctx context.Context, plans []plannedApplication) (bool, error) {
 	var refused []runhistory.RetryWithdrawPayload
 	for _, p := range plans {
 		d := p.decision
@@ -1185,11 +1185,11 @@ func (l *Loop) withdrawRefusedRetries(ctx context.Context, plans []plannedApplic
 		})
 	}
 	if len(refused) == 0 {
-		return nil
+		return false, nil
 	}
 	st, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer st.Close()
 	at := l.cfg.Now().UTC()
@@ -1208,7 +1208,7 @@ func (l *Loop) withdrawRefusedRetries(ctx context.Context, plans []plannedApplic
 		return nil
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	// The router steps once the withdrawals are committed, so a replaced or failed
 	// instance never moves the item out of retry_refused.
@@ -1218,11 +1218,11 @@ func (l *Loop) withdrawRefusedRetries(ctx context.Context, plans []plannedApplic
 			RetryID: w.RetryID,
 			Refusal: w.Refusal,
 		}, holdlifecycle.DefaultHandlers{}); err != nil {
-			return fmt.Errorf("withdraw refused retry %q through hold lifecycle: %w", w.RetryID, err)
+			return true, fmt.Errorf("withdraw refused retry %q through hold lifecycle: %w", w.RetryID, err)
 		}
 		l.reportf("loop: withdrew refused retry %s for %s: %s\n", w.RetryID, w.ItemID, w.Refusal)
 	}
-	return nil
+	return len(withdrawn) > 0, nil
 }
 
 // AuthorizeRegate records an operator's authorization to gate a refused candidate's
