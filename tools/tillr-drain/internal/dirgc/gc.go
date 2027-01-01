@@ -1214,6 +1214,10 @@ func gcLaneRoot(
 			// Even while the terminal lane directory stays within retention, reclaim its
 			// clean worktree checkout immediately so worktrees do not accumulate.
 			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
+				if artifactPathProtected(wtPath, snap.proofArtifactRefs) {
+					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "proof-referenced", ModTime: modTime})
+					continue
+				}
 				dirty, statusErr := isWorktreeDirty(ctx, wtPath, opts.GitEnv)
 				if statusErr == nil && !dirty {
 					candidate := worktreeCandidate{
@@ -1229,6 +1233,38 @@ func gcLaneRoot(
 						})
 					} else {
 						wtCandidates = append(wtCandidates, candidate)
+					}
+				}
+			}
+			continue
+		}
+
+		if artifactPathProtected(fullPath, snap.proofArtifactRefs) {
+			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "proof-referenced", Bytes: dirBytes(fullPath), ModTime: modTime})
+			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
+				if artifactPathProtected(wtPath, snap.proofArtifactRefs) {
+					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "proof-referenced", ModTime: modTime})
+				} else {
+					dirty, statusErr := isWorktreeDirty(ctx, wtPath, opts.GitEnv)
+					if statusErr != nil {
+						rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "git-status-error", ModTime: modTime})
+					} else if dirty {
+						rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "dirty-worktree", ModTime: modTime})
+					} else {
+						candidate := worktreeCandidate{
+							name:    name,
+							wtPath:  wtPath,
+							modTime: modTime,
+							reason:  "terminal-worktree",
+						}
+						if overWorktreeBudget {
+							*budgetCandidates = append(*budgetCandidates, budgetWorktreeCandidate{
+								laneRoot: laneRoot, name: name, path: wtPath,
+								modTime: modTime, reason: candidate.reason, bytes: laneUsage[name].WorktreeBytes,
+							})
+						} else {
+							wtCandidates = append(wtCandidates, candidate)
+						}
 					}
 				}
 			}

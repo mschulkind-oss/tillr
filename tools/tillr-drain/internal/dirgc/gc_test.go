@@ -1623,3 +1623,106 @@ func TestRunWorktreePruneReapsStaleAdminEntriesWithoutRemovals(t *testing.T) {
 		t.Fatalf("expected unconditional git worktree prune to reap stale admin entry %s", adminDir)
 	}
 }
+
+func TestGCProofReferencedLaneDryRunParityAndWorktreeStrip(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-10 * 24 * time.Hour)
+	itemsRoot := filepath.Join(root, ".tillr", "items")
+
+	// Lane 1: proof artifact is report.md in the lane dir; clean worktree/ should be stripped.
+	laneStrip := filepath.Join(itemsRoot, "item-landed-strip")
+	wtStrip := addWorktree(t, root, laneStrip, env)
+	reportFile := filepath.Join(laneStrip, "report.md")
+	if err := os.WriteFile(reportFile, []byte("proof report\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setDirTimes(t, laneStrip, oldTime)
+
+	// Lane 2: proof artifact explicitly points inside worktree/; worktree/ must be protected.
+	laneKeepWT := filepath.Join(itemsRoot, "item-landed-keepwt")
+	wtKeep := addWorktree(t, root, laneKeepWT, env)
+	wtProofFile := filepath.Join(wtKeep, "evidence.txt")
+	if err := os.WriteFile(wtProofFile, []byte("evidence\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Commit evidence.txt or keep it untracked? A clean worktree won't have untracked files;
+	// proof artifact ref still protects wtKeep even before dirty check.
+	setDirTimes(t, laneKeepWT, oldTime)
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,kind,updated_at) VALUES
+			('item-landed-strip','strip','in-queue','',1),
+			('item-landed-keepwt','keepwt','in-queue','',1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id IN ('item-landed-strip','item-landed-keepwt')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs)
+			VALUES('run-strip','item-landed-strip','item-landed-strip','test','finished',1,2,?)`,
+			`[{"kind":"proof","ref":`+strconv.Quote(reportFile)+`}]`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs)
+			VALUES('run-keepwt','item-landed-keepwt','item-landed-keepwt','test','finished',1,2,?)`,
+			`[{"kind":"proof","ref":`+strconv.Quote(wtProofFile)+`}]`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	baseOpts := Options{
+		Root:            root,
+		Store:           storePath,
+		LaneRoot:        itemsRoot,
+		Now:             now,
+		GitEnv:          env,
+		RetainAge:       0,
+		RetainAgeSet:    true,
+		MaxItemsPerPass: 20,
+	}
+
+	dryOpts := baseOpts
+	dryOpts.DryRun = true
+	dryRep, err := Run(ctx, noPendingCheckouts, dryOpts)
+	if err != nil {
+		t.Fatalf("DryRun: %v", err)
+	}
+	if len(dryRep.PrunedLanes) != 0 {
+		t.Fatalf("DryRun PrunedLanes = %+v, want 0 (both lanes are proof-referenced)", dryRep.PrunedLanes)
+	}
+	if len(dryRep.PrunedWorktrees) != 1 || dryRep.PrunedWorktrees[0].Path != wtStrip {
+		t.Fatalf("DryRun PrunedWorktrees = %+v (PrunedLanes=%+v Skipped=%+v), want [%s]", dryRep.PrunedWorktrees, dryRep.PrunedLanes, dryRep.Skipped, wtStrip)
+	}
+
+	rep, err := Run(ctx, noPendingCheckouts, baseOpts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(rep.PrunedLanes) != 0 {
+		t.Fatalf("Run PrunedLanes = %+v, want 0", rep.PrunedLanes)
+	}
+	if len(rep.PrunedWorktrees) != 1 || rep.PrunedWorktrees[0].Path != wtStrip {
+		t.Fatalf("Run PrunedWorktrees = %+v, want [%s]", rep.PrunedWorktrees, wtStrip)
+	}
+	if dirExists(wtStrip) {
+		t.Fatalf("stripped worktree %s still exists", wtStrip)
+	}
+	if _, err := os.Stat(reportFile); err != nil {
+		t.Fatalf("proof report %s was deleted: %v", reportFile, err)
+	}
+	if !dirExists(wtKeep) {
+		t.Fatalf("proof-protected worktree %s was deleted", wtKeep)
+	}
+	if _, err := os.Stat(wtProofFile); err != nil {
+		t.Fatalf("proof-protected file %s was deleted: %v", wtProofFile, err)
+	}
+}
