@@ -854,10 +854,10 @@ type Loop struct {
 // idle one. mu guards the local counts and readiness flag; the generation also
 // covers gate trackers that already have their own locks.
 type loopActivity struct {
-	gatesInFlight       int
-	workers, otherGates int
-	ready               bool
-	generation          atomic.Uint64
+	gatesInFlight                      int // candidate gate concurrency for stall handling
+	workers, detachedGates, otherGates int
+	ready                              bool
+	generation                         atomic.Uint64
 }
 
 func (l *Loop) trackPressureActivity(count *int) func() {
@@ -888,7 +888,7 @@ func (l *Loop) ActivitySnapshotProvider() func() pprofsock.ActivitySnapshot {
 		defer mu.Unlock()
 		generation := l.activity.generation.Load()
 		l.mu.Lock()
-		workers, gates, ready := l.activity.workers, l.activity.gatesInFlight+l.activity.otherGates, l.activity.ready
+		workers, gates, ready := l.activity.workers, l.activity.detachedGates+l.activity.otherGates, l.activity.ready
 		l.mu.Unlock()
 		if !ready {
 			return pprofsock.ActivitySnapshot{}
@@ -1239,6 +1239,9 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	}
 	for _, diagnostic := range WorkflowDefaultDiagnostics(cfg.Root, cfg.WorkflowDefaults, l.cfg.Policy) {
 		l.reportf("workflow-invalid: %s\n", diagnostic)
+	}
+	if steps, ok := l.cfg.Steps.(*ProcessSteps); ok {
+		steps.activityLoop = l
 	}
 	return l, nil
 }
@@ -6336,7 +6339,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}
 	l.mu.Lock()
 	l.activity.gatesInFlight++
-	l.activity.generation.Add(1)
 	l.mu.Unlock()
 	var gate GateOutcome
 	var stalledGateCount int
@@ -6362,7 +6364,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			l.mu.Lock()
 			stalledGateCount = l.activity.gatesInFlight
 			l.activity.gatesInFlight--
-			l.activity.generation.Add(1)
 			l.mu.Unlock()
 			endGate()
 			err = startErr
@@ -6380,7 +6381,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			l.mu.Lock()
 			stalledGateCount = l.activity.gatesInFlight
 			l.activity.gatesInFlight--
-			l.activity.generation.Add(1)
 			l.mu.Unlock()
 			if waitErr != nil {
 				if !l.keepsDetachedGateOnCancel() {
@@ -6425,7 +6425,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			l.mu.Lock()
 			stalledGateCount = l.activity.gatesInFlight
 			l.activity.gatesInFlight--
-			l.activity.generation.Add(1)
 			l.mu.Unlock()
 			gatePermit.Release()
 			endGate()
@@ -6434,12 +6433,13 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			return "", false, lockErr
 		}
+		finishActivity := l.trackPressureActivity(&l.activity.otherGates)
 		gate, err = l.cfg.Steps.Gate(gateCtx, candidate)
+		finishActivity()
 		endGate()
 		l.mu.Lock()
 		stalledGateCount = l.activity.gatesInFlight
 		l.activity.gatesInFlight--
-		l.activity.generation.Add(1)
 		l.mu.Unlock()
 	}
 	gatePermit.Release()
@@ -9214,7 +9214,9 @@ func (l *Loop) runStepsGate(ctx context.Context, c Candidate) (GateOutcome, erro
 	defer permit.Release()
 	waitMS := permit.QueueWait.Milliseconds()
 	c.GateQueueWaitMS = &waitMS
-	defer l.trackPressureActivity(&l.activity.otherGates)()
+	if _, isProc := l.cfg.Steps.(*ProcessSteps); !isProc {
+		defer l.trackPressureActivity(&l.activity.otherGates)()
+	}
 	return l.cfg.Steps.Gate(ctx, c)
 }
 

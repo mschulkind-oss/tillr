@@ -400,6 +400,68 @@ func TestRecorderCloseCancelsAndJoinsInFlightCapture(t *testing.T) {
 	}
 }
 
+func TestRecorderPublishesConfirmedIdleBreachOnShutdownDuringCapture(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	capturing := make(chan string, 1)
+	release := make(chan struct{})
+	published := make(chan PressureBreach, 1)
+	var sample Sample
+	cfg := RecorderConfig{
+		Interval: time.Millisecond, CPUPercent: 1_000_000,
+		Sampler: func() (Sample, error) {
+			sample.CPU += 1210 * time.Microsecond
+			return sample, nil
+		},
+		ActivitySnapshot: func() ActivitySnapshot { return ActivitySnapshot{OK: true} },
+		Capture: func(ctx context.Context, _ string, _ *http.Client, trigger string, _ Sample, _ func() time.Time) (CaptureResult, error) {
+			capturing <- trigger
+			<-release
+			return CaptureResult{}, ctx.Err()
+		},
+		OnPressure: func(b *PressureBreach) {
+			if b != nil && b.BugSignal == idleDrainPressure {
+				published <- *b
+			}
+		},
+	}
+	r := StartRecorder(ctx, root, nil, cfg, nil)
+	defer func() {
+		close(release)
+		r.Close()
+	}()
+	select {
+	case trigger := <-capturing:
+		if trigger != idleDrainPressure {
+			t.Fatalf("unexpected capture trigger %q", trigger)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("idle breach capture did not start")
+	}
+	cancel()
+	var breach PressureBreach
+	select {
+	case breach = <-published:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown did not publish the breach while capture remained blocked")
+	}
+	if breach.BugSignal != idleDrainPressure || breach.ConsecutiveCaptures != idlePressureWindows || breach.ProfilePath != "" || breach.ProfileCapturedAt != "" {
+		t.Fatalf("unexpected shutdown breach: %+v", breach)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, ".tillr", "loop", "profiles", activePressureFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marker PressureBreach
+	if err := json.Unmarshal(raw, &marker); err != nil {
+		t.Fatal(err)
+	}
+	if marker.BugSignal != breach.BugSignal || marker.Timestamp != breach.Timestamp || marker.ProfilePath != "" || marker.ProfileCapturedAt != "" {
+		t.Fatalf("unexpected shutdown marker: %+v", marker)
+	}
+}
+
 func captureArtifacts() []string {
 	return []string{"cpu.pprof", "goroutine.txt", "heap.pprof", "allocs.pprof", "block.pprof", "mutex.pprof", "meta.json", "metrics.json"}
 }

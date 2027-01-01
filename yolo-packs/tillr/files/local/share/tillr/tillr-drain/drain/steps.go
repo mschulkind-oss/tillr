@@ -147,6 +147,7 @@ type ProcessSteps struct {
 	// the candidate. The drain supplies --only; empty cannot judge legacy names.
 	FixerGateProgram string
 	priority         *ProcessPriority
+	activityLoop     *Loop
 	selfExe          string
 	detachedPoolMu   sync.Mutex
 	detachedPool     *detachedpool.Pool
@@ -483,8 +484,8 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	started := time.Now().UnixMilli()
 	endSpawn := timeHandoffPhase(ctx, "spawn_worker_process")
 	var finishActivity func()
-	if loop, _ := ctx.Value(runStartAdmissionKey{}).(*Loop); loop != nil {
-		finishActivity = loop.trackPressureActivity(&loop.activity.workers)
+	if l := s.activityLoop; l != nil {
+		finishActivity = l.trackPressureActivity(&l.activity.workers)
 	}
 	err = s.startRunFaceContext(ctx, cmd, req)
 	endSpawn()
@@ -895,6 +896,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		}
 		_ = os.Remove(filepath.Join(gateDir, GateDetachedFile))
 		face, _ := readDetachedGateFace(gateDir)
+		s.trackAttachedGate(face)
 		return detachedGateHandle{dir: gateDir, face: face, preDone: &d, bind: candidate}, true
 	}
 	if h, ok := consumeDone(); ok {
@@ -911,6 +913,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 						_ = writeJSONAtomic(filepath.Join(gateDir, GateFaceFile), f)
 					}
 					_ = os.Remove(filepath.Join(gateDir, GateDetachedFile))
+					s.trackAttachedGate(f)
 					return detachedGateHandle{dir: gateDir, face: f, bind: candidate}, nil
 				}
 				// The done record is the supervisor's last write, but its PID can
@@ -1062,13 +1065,18 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		}
 	}
 	cmd.ExtraFiles = []*os.File{readyW}
+	finishActivity := s.trackDetachedGate()
 	if err := cmd.Start(); err != nil {
+		finishActivity()
 		_ = readyW.Close()
 		_ = readyR.Close()
 		return detachedGateHandle{}, Externalf("starting gate supervisor: %v", err)
 	}
 	_ = readyW.Close()
-	go func() { _ = cmd.Wait() }()
+	go func() {
+		defer finishActivity()
+		_ = cmd.Wait()
+	}()
 
 	var buf [1]byte
 	_, _ = readyR.Read(buf[:])
@@ -1093,6 +1101,33 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		return detachedGateHandle{}, err
 	}
 	return handle, nil
+}
+
+func (s *ProcessSteps) trackDetachedGate() func() {
+	if l := s.activityLoop; l != nil {
+		return l.trackPressureActivity(&l.activity.detachedGates)
+	}
+	return func() {}
+}
+
+func (s *ProcessSteps) trackAttachedGate(face detachedGateFace) {
+	if s.activityLoop == nil || face.PID <= 0 || face.StartTicks == "" {
+		return
+	}
+	finish := s.trackDetachedGate()
+	// An attached supervisor is not our child. A verdict or a canceled wait
+	// is not proof of exit, and neither is a failed process inspection.
+	go func() {
+		defer finish()
+		ticker := time.NewTicker(25 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if running, err := heavySupervisorRunning(face.PID, face.StartTicks); err == nil && !running {
+				return
+			}
+			<-ticker.C
+		}
+	}()
 }
 
 func (s *ProcessSteps) detachGateOnFault(handle detachedGateHandle) {

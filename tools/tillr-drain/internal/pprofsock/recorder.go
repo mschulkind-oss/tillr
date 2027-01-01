@@ -325,6 +325,10 @@ func StartRecorder(parent context.Context, root string, client *http.Client, cfg
 		for {
 			select {
 			case <-ctx.Done():
+				if idleBreach != nil && !idlePublished {
+					// A confirmed breach does not depend on the capture finishing.
+					publish(idleBreach)
+				}
 				return
 			case capture := <-captureDone:
 				capturing = false
