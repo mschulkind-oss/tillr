@@ -347,8 +347,65 @@ func TestTakePlainBoundaryNonExcludedExceedsMaxBytesFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := TakePlainBoundary(ctx, PlainBoundarySpec{Root: root, MaxBytes: 64}); err == nil || !strings.Contains(err.Error(), "exceeded 64 bytes") {
+	_, err := TakePlainBoundary(ctx, PlainBoundarySpec{Root: root, MaxBytes: 64})
+	if err == nil || !strings.Contains(err.Error(), "exceeded 64 bytes") {
 		t.Fatalf("expected byte limit error for non-excluded file, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "--root") {
+		t.Fatalf("expected empty --root hint in error, got %q", err.Error())
+	}
+}
+
+func TestTakePlainBoundaryExcludesBuildCacheAndTaggedDirsOnRoot(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "root")
+
+	excludedDirs := []string{
+		filepath.Join(root, "target"),
+		filepath.Join(root, "dist"),
+		filepath.Join(root, "build"),
+		filepath.Join(root, ".cache"),
+		filepath.Join(root, ".cargo"),
+		filepath.Join(root, "__pycache__"),
+	}
+	for _, d := range excludedDirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "blob.bin"), make([]byte, 128), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	taggedCache := filepath.Join(root, "custom-cache")
+	if err := os.MkdirAll(taggedCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taggedCache, "CACHEDIR.TAG"), []byte("Signature: 8a477f597d28d172789f06886806bc55\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taggedCache, "blob.bin"), make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	noBackupDir := filepath.Join(root, "custom-nobackup")
+	if err := os.MkdirAll(noBackupDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noBackupDir, ".nobackup"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(noBackupDir, "blob.bin"), make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := TakePlainBoundary(ctx, PlainBoundarySpec{Root: root, MaxBytes: 64}); err != nil {
+		t.Fatalf("TakePlainBoundary with build/cache/tagged dirs failed: %v", err)
+	}
+	if _, err := TakePlainBoundary(ctx, PlainBoundarySpec{Dir: filepath.Join(root, "target"), MaxBytes: 64}); err == nil || !strings.Contains(err.Error(), "exceeded 64 bytes") {
+		t.Fatalf("expected Dir walk to still enforce MaxBytes on target/, got %v", err)
 	}
 }
 
