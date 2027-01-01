@@ -69,3 +69,5 @@ face tillr-loop fixer-gate
 face tillr-loop replay
 face tillr-loop rolling
 exit-codes tillr-loop loop
+# report-perf settles alerts through the tillr watch subcommand.
+exec tillr watch
