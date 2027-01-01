@@ -575,33 +575,25 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				if due, reason := l.heavyCadenceDue(heavyCtx, newest); namedRecoveryOwnsHeavyAdmission(reason) || !due && !l.claimDeferredBypass(heavyCtx, newest) {
 					l.heavyState.Mu.Lock()
 					if l.heavyState.Wanted == newest {
-						l.heavyState.Running = false
-						l.activity.generation.Add(1)
-						l.heavyState.Mu.Unlock()
+						l.finishHeavyLocked()
 						return
 					}
 					newest = l.heavyState.Wanted
 					l.heavyState.Mu.Unlock()
 					if due, reason = l.heavyCadenceDue(heavyCtx, newest); namedRecoveryOwnsHeavyAdmission(reason) || !due && !l.claimDeferredBypass(heavyCtx, newest) {
 						l.heavyState.Mu.Lock()
-						l.heavyState.Running = false
-						l.activity.generation.Add(1)
-						l.heavyState.Mu.Unlock()
+						l.finishHeavyLocked()
 						return
 					}
 				}
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
 					l.heavyState.Mu.Lock()
-					l.heavyState.Running = false
-					l.activity.generation.Add(1)
-					l.heavyState.Mu.Unlock()
+					l.finishHeavyLocked()
 					return
 				}
 				continue
 			}
-			l.heavyState.Running = false
-			l.activity.generation.Add(1)
-			l.heavyState.Mu.Unlock()
+			l.finishHeavyLocked()
 			return
 		}
 	}()
@@ -1210,6 +1202,15 @@ func (l *Loop) recordFixerItemsWithLock(ctx context.Context, hold *heavyrun.Loop
 	_ = (HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}).RecordFixerItems(ctx, fixerID, checks)
 }
 
+// finishHeavyLocked releases heavy ownership and wakes a pass even if the
+// proof ended without a durable result (for example, after an error).
+func (l *Loop) finishHeavyLocked() {
+	l.heavyState.Running = false
+	l.activity.generation.Add(1)
+	l.heavyState.Mu.Unlock()
+	l.signalPassWake()
+}
+
 func (l *Loop) heavyInFlight() bool {
 	l.heavyState.Mu.Lock()
 	defer l.heavyState.Mu.Unlock()
@@ -1473,24 +1474,18 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 				due, reason := l.heavyCadenceDue(heavyCtx, checkTip)
 				if namedRecoveryOwnsHeavyAdmission(reason) || !due && (!superseded || reason == heavycadence.RedChecksUnproved) && !l.claimDeferredBypass(heavyCtx, checkTip) {
 					l.heavyState.Mu.Lock()
-					l.heavyState.Running = false
-					l.activity.generation.Add(1)
-					l.heavyState.Mu.Unlock()
+					l.finishHeavyLocked()
 					return
 				}
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
 					l.heavyState.Mu.Lock()
-					l.heavyState.Running = false
-					l.activity.generation.Add(1)
-					l.heavyState.Mu.Unlock()
+					l.finishHeavyLocked()
 					return
 				}
 				continue
 			}
 		}
-		l.heavyState.Running = false
-		l.activity.generation.Add(1)
-		l.heavyState.Mu.Unlock()
+		l.finishHeavyLocked()
 		return
 	}
 }
@@ -2497,9 +2492,7 @@ func (l *Loop) startNamedSelectorRecovery(ctx context.Context, tip string, plan 
 		defer l.heavyState.WG.Done()
 		defer func() {
 			l.heavyState.Mu.Lock()
-			l.heavyState.Running = false
-			l.activity.generation.Add(1)
-			l.heavyState.Mu.Unlock()
+			l.finishHeavyLocked()
 		}()
 		if len(unresolved) == 0 {
 			l.recordWatermarkProofAndDerive(ctx, tip, nil)

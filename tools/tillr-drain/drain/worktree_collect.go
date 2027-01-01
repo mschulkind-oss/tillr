@@ -1811,7 +1811,7 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 		}
 	}
 	if !l.nonLanding {
-		if err := l.supersedeRetriedCandidates(ctx); err != nil {
+		if _, err := l.supersedeRetriedCandidates(ctx); err != nil {
 			return err
 		}
 	}

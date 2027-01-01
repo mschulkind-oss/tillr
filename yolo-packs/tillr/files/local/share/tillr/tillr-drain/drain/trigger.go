@@ -536,7 +536,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 	}
 	// This wait is still part of the pass and may last until an outside event. Only
 	// an idle loop plans again here: no later pass runs to replace its snapshot.
-	if l.idleState != nil {
+	if l.idleState != nil && !l.idleState.heavyInFlight {
 		if err := l.refreshQueueDisposition(ctx); err != nil {
 			return "", err
 		}
@@ -573,6 +573,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 		}
 	}
 
+	useLeasedFrontier := len(leases) > 0 && (l.idleState == nil || !l.idleState.heavyInFlight)
 	completions := l.completions.Wake()
 	// Tests can suppress completion/expiry accelerators; polling alone must
 	// converge on the same durable outcomes. The next pass drains completions.
@@ -658,7 +659,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				return "", err
 			}
-			if l.idleTriggerUnchanged(ctx) || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx)) {
+			if l.idleTriggerUnchanged(ctx) || (useLeasedFrontier && l.leasedTriggerUnchanged(ctx)) {
 				continue
 			}
 			return "", nil
@@ -671,7 +672,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				return "", err
 			}
-			if l.idleTriggerUnchanged(ctx) || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx)) {
+			if l.idleTriggerUnchanged(ctx) || (useLeasedFrontier && l.leasedTriggerUnchanged(ctx)) {
 				continue
 			}
 			return "", nil
@@ -689,7 +690,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				now = l.cfg.Now().UTC()
 			}
 			idleUnchanged := l.idleTriggerUnchanged(ctx)
-			unchanged := idleUnchanged || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx))
+			unchanged := idleUnchanged || (useLeasedFrontier && l.leasedTriggerUnchanged(ctx))
 			due := unchanged && l.triggerDeadlineDue(ctx, leases, now, wait)
 			if idleUnchanged && !due {
 				if err := l.revalidateIdleQueueDisposition(ctx, l.cfg.Now().UTC()); err != nil {

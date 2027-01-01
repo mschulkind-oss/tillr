@@ -357,3 +357,39 @@ func TestDrainHoldItemDoesNotRecursivelyFileInvestigation(t *testing.T) {
 		t.Fatalf("drain-self-fault investigations = %d, want 0", n)
 	}
 }
+
+func TestDrainHoldItemDoesNotRewriteUnchangedBreakerFault(t *testing.T) {
+	f, l := passFixture(t, "item-orig")
+	admissionLoop(t, f, l)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := l.appendItemFaultTx(tx, ItemFault{ItemID: "item-orig", RunID: "run-orig", Reason: ReasonStageFailed, Detail: "boom"})
+		return err
+	})
+	inv := investigationOf(t, f, "item-orig")
+	if inv == "" {
+		t.Fatal("expected a drain-hold investigation")
+	}
+	fault := ItemFault{ItemID: inv, RunID: "run-inv", Reason: ReasonRetryCircuitBreaker, Detail: "repeated failures"}
+	write := func(fault ItemFault) int64 {
+		t.Helper()
+		var seq int64
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			var err error
+			seq, err = l.appendItemFaultAt(tx, fault, true)
+			return err
+		})
+		return seq
+	}
+	first := write(fault)
+	before := eventCount(t, f.storePath)
+	if repeated := write(fault); repeated != first {
+		t.Fatalf("unchanged fault returned seq %d, want existing seq %d", repeated, first)
+	}
+	if after := eventCount(t, f.storePath); after != before {
+		t.Fatalf("unchanged fault appended %d events", after-before)
+	}
+	fault.Detail = "new mechanic evidence"
+	if changed := write(fault); changed <= first {
+		t.Fatalf("changed fault did not advance seq: %d <= %d", changed, first)
+	}
+}

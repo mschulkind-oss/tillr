@@ -167,16 +167,16 @@ func supersedableCandidates(r *store.Reader) ([]supersession, error) {
 	return kept, nil
 }
 
-// supersedeRetriedCandidates runs before planning. For each pending candidate an operator's
+// supersedeRetriedCandidates runs before applying a plan. For each pending candidate an operator's
 // retry supersedes, it pins the candidate under its run ref, saves the lane's uncommitted work
 // and resets the lane to the trunk when the lane is still this candidate's, then records the
 // candidate superseded, ends its run's examination and clears any superseded fault in one
 // transaction. The plan then reads the retry as it reads any other: the item is dispatched
 // fresh on the latest trunk. A pass with nothing to supersede writes nothing.
-func (l *Loop) supersedeRetriedCandidates(ctx context.Context) error {
+func (l *Loop) supersedeRetriedCandidates(ctx context.Context) (bool, error) {
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var found []supersession
 	err = r.ReadTx(ctx, func(tx *store.Reader) error {
@@ -196,20 +196,23 @@ func (l *Loop) supersedeRetriedCandidates(ctx context.Context) error {
 	})
 	r.Close()
 	if err != nil || len(found) == 0 {
-		return err
+		return false, err
 	}
+	changed := false
 	for _, s := range found {
 		if l.isRunActive(s.work.Decision.RunRequest.RunID) {
 			continue
 		}
-		if err := l.supersedeCandidate(ctx, s); err != nil {
-			return err
+		applied, err := l.supersedeCandidate(ctx, s)
+		if err != nil {
+			return changed, err
 		}
+		changed = changed || applied
 	}
-	return nil
+	return changed, nil
 }
 
-func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
+func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) (bool, error) {
 	c := *s.work.Candidate
 	runID := s.work.Decision.RunRequest.RunID
 	itemID := s.work.Decision.ItemID
@@ -217,7 +220,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 	repo := l.cfg.Root
 	pinned, err := l.git(ctx, repo, "for-each-ref", "--format=%(objectname)", record.PinRef)
 	if err != nil {
-		return err
+		return false, err
 	}
 	record.PinSHA = strings.TrimSpace(pinned)
 	if record.PinSHA == "" {
@@ -225,45 +228,45 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 			// Nothing may be superseded that is not kept: the candidate stays held, and the
 			// report says what is missing.
 			l.reportf("loop: retry %s cannot supersede %s: candidate head %s is not in this repository and no pin holds it\n", s.retry.RetryID, runID, c.HeadSHA)
-			return nil
+			return false, nil
 		}
 		if err := writeRunPin(ctx, l.git, repo, runID, c.HeadSHA, false); err != nil {
 			// This retry starts from an existing item fault. Keep that hold and
 			// its mover; neither supersede the only copy nor stop other work.
 			l.reportf("loop: retry %s cannot supersede %s: %v\n", s.retry.RetryID, runID, err)
-			return nil
+			return false, nil
 		}
 		if err := writeItemPin(ctx, l.git, repo, c.ItemID, c.HeadSHA); err != nil {
 			l.reportf("loop: retry %s cannot supersede %s: %v\n", s.retry.RetryID, runID, err)
-			return nil
+			return false, nil
 		}
 		record.PinSHA = c.HeadSHA
 	}
 	lane := s.work.Decision.LaneID
 	trunk, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !s.work.LaneReleased && lane != "" {
 		path := l.lanePath(lane)
 		if head, err := l.revParse(ctx, path, "HEAD"); err == nil && head != record.PinSHA && head != c.HeadSHA {
 			if onTrunk, err := containsCommit(ctx, l.cfg.Root, head, trunk); err != nil {
-				return err
+				return false, err
 			} else if !onTrunk {
 				record.HeadRef, record.HeadSHA = record.PinRef+supersededHeadSuffix, head
 				if _, err := l.git(ctx, l.cfg.Root, "update-ref", record.HeadRef, head); err != nil {
-					return err
+					return false, err
 				}
 			}
 		}
 		if err := l.preserveWork(ctx, lane, runID, "candidate superseded by retry "+s.retry.RetryID); err != nil {
 			l.reportf("loop: retry %s cannot supersede %s yet: the lane's uncommitted work cannot be saved: %v\n", s.retry.RetryID, runID, err)
-			return nil
+			return false, nil
 		}
 	}
 	st, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer st.Close()
 	at := l.cfg.Now().UTC()
@@ -308,7 +311,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 		return nil
 	})
 	if err != nil || !proceed {
-		return err
+		return false, err
 	}
 	if willReset {
 		if err := l.resetLaneTo(ctx, lane, trunk); err != nil {
@@ -317,7 +320,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 					return restoreClaimedLane(tx, lane, runID, prevState, prevRunID, prevUntil, l.cfg.Now().UTC())
 				})
 			}
-			return err
+			return false, err
 		}
 	}
 	applied := false
@@ -372,7 +375,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 		return nil
 	})
 	if err != nil || !applied {
-		return err
+		return false, err
 	}
 	where := "lane " + lane + " reset to " + shortSHA(trunk)
 	if record.LaneReset == "" {
@@ -387,7 +390,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 		reason = s.fault.Reason
 	}
 	l.reportf("loop: retry %s supersedes %s's candidate %s (%s): kept at %s; %s; %s is dispatched fresh\n", s.retry.RetryID, runID, shortSHA(c.HeadSHA), reason, kept, where, itemID)
-	return nil
+	return true, nil
 }
 
 // laneSupersedable answers "" when the superseded run's lane may be reset: it is idle or held

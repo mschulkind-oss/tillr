@@ -59,7 +59,7 @@ func TestARetrySupersedesARetainedRetirementCandidateWhoseGateErred(t *testing.T
 	if d := planFor(t, l, c.ItemID); d.Action != ActionHold || d.Reason != StopGateHarnessError {
 		t.Fatalf("the retry alone moved nothing before the supersession, want the fault hold: %+v", d)
 	}
-	if err := l.supersedeRetriedCandidates(ctx); err != nil {
+	if _, err := l.supersedeRetriedCandidates(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := refSHA(t, f.root, "refs/tillr/runs/"+c.RunID); got != c.HeadSHA {
@@ -94,7 +94,7 @@ func TestARetrySupersedesARetainedRetirementCandidateWhoseGateErred(t *testing.T
 		t.Fatalf("superseded candidate's item not retried fresh: %+v", d)
 	}
 	before := eventCount(t, f.storePath)
-	if err := l.supersedeRetriedCandidates(ctx); err != nil {
+	if _, err := l.supersedeRetriedCandidates(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := eventCount(t, f.storePath); got != before {
@@ -121,7 +121,7 @@ func TestARetrySupersedesACandidateRecordThatMatchesNoLane(t *testing.T) {
 		t.Fatal("candidate fault did not hold")
 	}
 	retryID := authorizeFixtureRetry(t, f, l, c)
-	if err := l.supersedeRetriedCandidates(ctx); err != nil {
+	if _, err := l.supersedeRetriedCandidates(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := refSHA(t, f.root, "refs/tillr/runs/"+c.RunID); got != c.HeadSHA {
@@ -168,7 +168,7 @@ func TestNoRetryOrAnotherHoldSupersedesNothing(t *testing.T) {
 			}
 			before := eventCount(t, f.storePath)
 			head := runGit(t, c.Worktree, "rev-parse", "HEAD")
-			if err := l.supersedeRetriedCandidates(ctx); err != nil {
+			if _, err := l.supersedeRetriedCandidates(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if got := eventCount(t, f.storePath); got != before {
@@ -315,5 +315,31 @@ func TestOperatorRetryWithdrawsWaitingCandidateWithoutStartingGateOrLanding(t *t
 	}
 	if !strings.Contains(brief, why) {
 		t.Fatalf("next run's guidance brief %q does not contain operator's --why %q", brief, why)
+	}
+}
+
+func TestPassDoesNotReplanWhenRetryCandidateCannotBeSuperseded(t *testing.T) {
+	ctx := context.Background()
+	f, l, c := heldCandidateFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id='item-b'`, StateBlocked); err != nil {
+			return err
+		}
+		c.HeadSHA = strings.Repeat("a", 40)
+		return appendEffect(tx, candidateReadyKind, c.RunID, c, l.cfg.Now())
+	})
+	authorizeFixtureRetry(t, f, l, c)
+	if d := planFor(t, l, c.ItemID); d.Action != ActionHold || d.Reason != ReasonRetry {
+		t.Fatalf("expected retry candidate hold, got %+v", d)
+	}
+	var plans int
+	hook := func() { plans++ }
+	planningPassStarted.Store(&hook)
+	defer planningPassStarted.Store(nil)
+	if _, err := l.passMode(ctx, &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 1 {
+		t.Fatalf("planner ran %d times for an unchanged retry candidate, want 1", plans)
 	}
 }

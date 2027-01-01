@@ -49,6 +49,7 @@ type idlePlanState struct {
 	triagePending      string
 	outsideWorkPending bool
 	nextExpiry         time.Time
+	heavyInFlight      bool
 	backendWait        bool
 	backendQuota       idleBackendQuota
 }
@@ -537,20 +538,22 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64, idl
 		} else {
 			latestSeq = afterSeq
 			var quotaUpdated bool
-			rows, qErr := r.Query(`SELECT seq, kind, COALESCE(object_type, '') FROM events WHERE seq > ? ORDER BY seq`, afterSeq)
+			rows, qErr := r.Query(`SELECT seq, kind, COALESCE(object_type, ''), CASE WHEN kind='drain.heavy-progress' THEN COALESCE(json_extract(payload,'$.phase'),'') ELSE '' END FROM events WHERE seq > ? ORDER BY seq`, afterSeq)
 			if qErr != nil {
 				return qErr
 			}
 			for rows.Next() {
 				var seq int64
-				var kind, objType string
-				if scanErr := rows.Scan(&seq, &kind, &objType); scanErr != nil {
+				var kind, objType, phase string
+				if scanErr := rows.Scan(&seq, &kind, &objType, &phase); scanErr != nil {
 					rows.Close()
 					return scanErr
 				}
 				latestSeq = seq
 				if isBackendQuotaUpdate(kind, objType) {
 					quotaUpdated = true
+				} else if kind == "drain.heavy-progress" && phase != "ended" {
+					continue
 				} else if !isIdleTelemetryEvent(kind, objType) && actionableKind == "" {
 					actionableKind = kind
 				}
@@ -746,7 +749,11 @@ func idlePolicyFingerprints(policies []*Policy) ([]string, error) {
 // with no active run, stage fault or dispatchable work a full pass would only repeat the
 // same answer. Stage-fault backoff (stageFaultBackoffReadyLocked) still paces those faults.
 func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.Time) *idlePlanState {
-	state, reason := l.captureIdleStateReason(ctx, holds, at)
+	return l.captureWaitState(ctx, holds, at, false)
+}
+
+func (l *Loop) captureWaitState(ctx context.Context, holds []Decision, at time.Time, heavyInFlight bool) *idlePlanState {
+	state, reason := l.captureIdleStateReason(ctx, holds, at, heavyInFlight)
 	if state == nil {
 		tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "idle.capture.nil", tlog.Str("reason", reason))
 		l.reportIdleSkipVeto("capture", reason)
@@ -754,7 +761,7 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 	return state
 }
 
-func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at time.Time) (*idlePlanState, string) {
+func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at time.Time, heavyInFlight bool) (*idlePlanState, string) {
 	if l.cfg.Store == "" {
 		return nil, "store-empty"
 	}
@@ -767,8 +774,8 @@ func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at 
 	if l.activeTriageCount() > 0 {
 		return nil, "active-triage"
 	}
-	if l.heavyInFlight() {
-		return nil, "heavy-in-flight"
+	if l.heavyInFlight() != heavyInFlight {
+		return nil, "heavy-state-changed"
 	}
 	if l.hasStageFaults() {
 		return nil, "stage-faults"
@@ -783,12 +790,15 @@ func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at 
 	// the next pass plan the changed store. With no plan read recorded there is
 	// nothing to compare, and the record is taken as read.
 	l.mu.Lock()
-	planned, planDocsGen := l.idleWait.planRows, l.idleWait.planDocsGen
+	planned, planDocsGen, planSeq := l.idleWait.planRows, l.idleWait.planDocsGen, l.idleWait.planActionableSeq
 	l.mu.Unlock()
 	current := idleStoreRows{states: states, leasedLanes: leasedLanes, runCount: runCount, maxFinishedAt: maxFinishedAt}
 	docsGen := l.actors.DocsGen.Load()
 	if planned != nil && planDocsGen != docsGen {
 		return nil, "plan-docs-generation-changed"
+	}
+	if heavyInFlight && (planned == nil || planSeq != head) {
+		return nil, "plan-event-frontier-changed"
 	}
 	if planned != nil && !planned.equal(current) {
 		return nil, "plan-store-rows-changed"
@@ -889,6 +899,7 @@ func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at 
 		triagePending:      triagePending,
 		outsideWorkPending: outsideWorkPending,
 		nextExpiry:         nextExpiry,
+		heavyInFlight:      heavyInFlight,
 		backendWait:        backendWait && sawBackendHold,
 		backendQuota:       quota,
 	}, ""
@@ -1002,8 +1013,8 @@ func (l *Loop) idleUnchangedReason(ctx context.Context, at time.Time) (bool, str
 	if l.hasSplitClosingWork() {
 		return false, "split-closing-work"
 	}
-	if l.heavyInFlight() {
-		return false, "heavy-in-flight"
+	if l.heavyInFlight() != idle.heavyInFlight {
+		return false, "heavy-state-changed"
 	}
 	if l.hasStageFaults() {
 		return false, "stage-faults"

@@ -181,7 +181,9 @@ func (l *Loop) appendItemFaultAt(tx *store.Tx, f ItemFault, pass bool) (int64, e
 	// A repeat is decided before anything is filed (statemap-liveness section 8.6). The held
 	// fault is not written again, except that an unlinked repeat which admission now admits is
 	// written again linked to its investigation.
-	if prior, held := faults[f.ItemID]; held && (sameFault(prior, f) || repeatsVerifyTriage(prior, f)) {
+	prior, held := faults[f.ItemID]
+	repeated := held && (sameFault(prior, f) || repeatsVerifyTriage(prior, f))
+	if repeated {
 		if prior.ClearKind == "item" || !l.admitsAt(f, pass) {
 			return prior.Seq, nil
 		}
@@ -210,6 +212,10 @@ func (l *Loop) appendItemFaultAt(tx *store.Tx, f ItemFault, pass bool) (int64, e
 			return 0, err
 		}
 		if isHoldItem {
+			// Investigation items cannot admit their own investigation.
+			if repeated {
+				return prior.Seq, nil
+			}
 			return l.writeItemFaultRowsTx(tx, f)
 		}
 		var episode string

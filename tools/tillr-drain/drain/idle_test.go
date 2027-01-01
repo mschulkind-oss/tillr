@@ -15,8 +15,11 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -1349,6 +1352,90 @@ func TestIdleStateCapturedWithCommentsSettings(t *testing.T) {
 			}
 			if !l.idleFallbackUnchanged(ctx, false) {
 				t.Fatalf("expected idleFallbackUnchanged=true with comments settings %+v", tc.comments)
+			}
+		})
+	}
+}
+
+func TestPausedHeavyWaitReplansOnlyOnChangedInputs(t *testing.T) {
+	for _, wake := range []string{"heavy completion", "resume", "item change"} {
+		t.Run(wake, func(t *testing.T) {
+			f, l := passFixture(t, "pilot-root")
+			l.cfg.ExitWhenDrained = false
+			l.cfg.NoNotify = true
+			l.cfg.StorePollInterval = time.Second
+			now := l.cfg.Now().UTC()
+			l.cfg.Now = func() time.Time { return now }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if err := heavy.ReplaceRoadmapMilestones(tx, nil, []heavy.RoadmapMilestone{{ID: "ms-pilot", Heading: "Pilot", RoadmapFile: "docs/roadmap.md", Position: 1}}); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE items SET state=?, rank='r-00010', roadmap_file='docs/roadmap.md', roadmap_milestone='Pilot'`, StateBlocked)
+				return err
+			})
+			if _, _, err := SetCutoff(ctx, f.storePath, "ms-pilot"); err != nil {
+				t.Fatal(err)
+			}
+			pilot := &runtimeconfig.DispatchPilot{State: runtimeconfig.PilotPaused, MilestoneID: "ms-pilot", RootIDs: []string{"pilot-root"}}
+			if _, err := runtimeconfig.SetDispatchPilot(ctx, f.storePath, pilot, "test", now, false); err != nil {
+				t.Fatal(err)
+			}
+			l.heavyState.Mu.Lock()
+			l.heavyState.Running = true
+			l.heavyState.Mu.Unlock()
+			var plans, polls int
+			hook := func() { plans++ }
+			planningPassStarted.Store(&hook)
+			defer planningPassStarted.Store(nil)
+			l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+				polls++
+				switch polls {
+				case 1, 2, 3:
+					fixtureWrite(t, f, func(tx *store.Tx) error {
+						if _, err := tx.Exec(`UPDATE items SET title=title WHERE item_id='pilot-root'`); err != nil {
+							return err
+						}
+						_, err := tx.Append(event.Event{Kind: "whale.duty.decided", ObjectType: "whale-duty", Payload: []byte(`{}`), At: now})
+						return err
+					})
+				case 4:
+					switch wake {
+					case "heavy completion":
+						l.heavyState.Mu.Lock()
+						l.finishHeavyLocked()
+					case "resume":
+						pilot.State = runtimeconfig.PilotActive
+						if _, err := runtimeconfig.SetDispatchPilot(ctx, f.storePath, pilot, "test", now, false); err != nil {
+							t.Fatal(err)
+						}
+					case "item change":
+						fixtureWrite(t, f, func(tx *store.Tx) error {
+							title := "edited during heavy proof"
+							_, err := item.EditItem(ctx, tx, item.EditItemInput{ItemID: "pilot-root", Title: &title, By: "test", At: now})
+							return err
+						})
+					}
+				default:
+					cancel()
+				}
+				tick := make(chan time.Time, 1)
+				tick <- now
+				return tick, func() {}
+			}
+			var result LoopResult
+			if stop, err := l.passMode(ctx, &result); err != nil || stop != "" {
+				t.Fatalf("first pass: stop=%q err=%v", stop, err)
+			}
+			if plans != 1 || polls != 4 {
+				t.Fatalf("planner reads=%d polls=%d, want one plan and four polls before the actionable wake", plans, polls)
+			}
+			if _, err := l.passMode(ctx, &result); err != nil && ctx.Err() == nil {
+				t.Fatal(err)
+			}
+			if plans != 2 {
+				t.Fatalf("planner reads=%d after %s, want 2", plans, wake)
 			}
 		})
 	}

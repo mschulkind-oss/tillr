@@ -415,7 +415,7 @@ func TestSupersedeCandidateEndsUnfinishedRuns(t *testing.T) {
 	if err := l.holdItemFault(ctx, c, StopGateHarnessError, "gate erred"); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.supersedeRetriedCandidates(ctx); err != nil {
+	if _, err := l.supersedeRetriedCandidates(ctx); err != nil {
 		t.Fatal(err)
 	}
 	fixtureRead(t, f, func(r *store.Reader) error {

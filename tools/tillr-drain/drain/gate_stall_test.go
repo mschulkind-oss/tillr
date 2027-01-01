@@ -289,7 +289,7 @@ func TestGateStalledRetrySupersedesAndRebuildsOnCurrentTrunk(t *testing.T) {
 	// lane to the current trunk, clears gate-stalled, and dispatches attempt 2 on newTrunk.
 	replacement := f.loop(t, steps, &itemContentStager{})
 	replacement.cfg.Lanes = l.cfg.Lanes
-	if err := replacement.supersedeRetriedCandidates(ctx); err != nil {
+	if _, err := replacement.supersedeRetriedCandidates(ctx); err != nil {
 		t.Fatalf("supersede: %v", err)
 	}
 	if got := refSHA(t, f.root, "refs/tillr/runs/"+c.RunID); got != c.HeadSHA {

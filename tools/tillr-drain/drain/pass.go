@@ -4755,6 +4755,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	hostPressureClaims := map[string]bool{}
 	var coordEpoch uint64
 	var passSignals int64
+	var disposition readiness.QueueDisposition
 	protectedWorktrees := map[string]bool{}
 	defer l.releasePlannedWorktrees(protectedWorktrees)
 	plan := func(ctx context.Context, at time.Time, generation *string) ([]plannedApplication, []LaneLease, error) {
@@ -4768,7 +4769,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		defer l.endedLanes.planCollectionMu.Unlock()
 		defer endPlan()
 		defer endPlanTotal()
-		var disposition readiness.QueueDisposition
+		disposition = readiness.QueueDisposition{}
 		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass, &disposition, false)
 		if err != nil {
 			return nil, nil, err
@@ -4792,12 +4793,15 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			}
 		}
 		if needSupersede {
-			if err := l.supersedeRetriedCandidates(ctx); err != nil {
-				return "", err
-			}
-			plans, leases, err = plan(ctx, at, &timing.TickID)
+			changed, err := l.supersedeRetriedCandidates(ctx)
 			if err != nil {
 				return "", err
+			}
+			if changed {
+				plans, leases, err = plan(ctx, at, &timing.TickID)
+				if err != nil {
+					return "", err
+				}
 			}
 		}
 	}
@@ -5322,9 +5326,7 @@ plans:
 			return "", nil
 		}
 	}
-	if l.heavyInFlight() {
-		return l.waitForTrigger(ctx, leases, at, result)
-	}
+	heavyInFlight := l.heavyInFlight()
 	l.mu.Lock()
 	coordChanged := l.coordinatorCompletionEpochLocked() != coordEpoch ||
 		len(l.stageLaunch.Stage.Runs) > 0 || len(l.stageLaunch.Launch.Runs) > 0
@@ -5339,6 +5341,17 @@ plans:
 		}
 		l.idleWait.detail = ""
 		return "", nil
+	}
+	if heavyInFlight {
+		// A quiet pass can wait on the same fingerprint as an idle pass, but
+		// must run reconciliation again when the proof ends or a trigger is due.
+		state := l.captureWaitState(ctx, holds, at, true)
+		if state != nil {
+			l.setIdleState(state)
+			l.rememberIdleDisposition(disposition)
+			defer l.setIdleState(nil)
+		}
+		return l.waitForTrigger(ctx, leases, at, result)
 	}
 	return l.planNothing(ctx, holds, leases, at, result)
 }
