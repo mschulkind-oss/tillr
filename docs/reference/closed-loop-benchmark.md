@@ -304,3 +304,9 @@ The admission tests confirmed claims for both pilot roots and the eligible
 linked child. Ordinary, express, and unrelated generated work stayed parked;
 restart, pause and removal did not broaden admission. No live backlog was
 admitted or changed in E2.
+
+## Snapshot an item before repair
+
+Run `tillr-bench closed-loop snapshot --item <id> --out <new-dir>` from the repository root, or pass `--root <dir>`. The command reads `.tillr/state.db` without modifying it. It writes `snapshot.json` with the repo revision, item brief and amendments, linked events, attempt ledger, and omissions. `events.jsonl` contains the same events in store sequence order. The SHA-256 input digest covers the captured revision and serialized inputs, not the capture time or local artifact availability.
+
+The bundle records artifact references but does not copy raw transcripts or tool logs. Preserve surviving artifacts separately, and mark evidence gaps rather than treating an incomplete history as a complete replay. Follow [replay-driven repair](../../.agents/skills/replay-driven-repair/SKILL.md) to establish a clean `before` on current code before making changes.

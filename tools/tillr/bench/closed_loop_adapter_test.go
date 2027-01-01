@@ -404,8 +404,8 @@ esac
 				step := filepath.Join(root, "02-design")
 				assertClosedLoopArtifact(t, step, "prompt.txt", "Preserve existing behavior")
 				assertClosedLoopArtifact(t, step, "prompt.txt", "Fix only the sentinel")
-				if !obs.Converged || len(obs.Children) != 1 || obs.Children[0].Proof != "pass" {
-					t.Fatalf("split spike findings did not support convergence: %+v", obs)
+				if obs.Converged || obs.Proof != "missing" || len(obs.Children) != 2 || obs.Children[0].Proof != "pass" || obs.Children[1].Proof != "missing" {
+					t.Fatalf("green baseline and an empty child diff must not converge: %+v", obs)
 				}
 			}
 			if tc.comparison == "rung-ladder" {
@@ -413,6 +413,44 @@ esac
 					assertClosedLoopArtifact(t, filepath.Join(root, step), "prompt.txt", "Run only targeted tests for your changed functions (never full-package go test ./... or unfiltered ./drain)")
 				}
 			}
+		})
+	}
+}
+
+func TestClosedLoopSpikeBuildChild(t *testing.T) {
+	for _, plan := range []string{"done", "split"} {
+		t.Run(plan, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base", "--allow-empty"}} {
+				if _, err := git(t.Context(), dir, nil, nil, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := ClosedLoopAdapter{Pi: testPi(t, `case "$(cat)" in
+ *'Inspect probable fix'*) action=spike; summary='Find sentinel'; slice='' ;;
+ *'Use the spike findings'*) action=`+plan+`; summary='Plan available'; slice=',\"slice\":\"Write sentinel\"' ;;
+ *'Implement only the child slice:'*'Write sentinel'*) test "$tools" = 'read,bash,edit,write'; echo ready > value; action=done; summary='Edited sentinel'; slice='' ;;
+ *) exit 1 ;;
+ esac
+ cat > "$session/run.jsonl" <<END
+`+piUsage+`
+{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"action\":\"$action\",\"summary\":\"$summary\"$slice}"}]}}
+END
+`), ProofCmd: []string{"sh", "-ec", `test "$(cat value)" = ready`}, archiveDir: t.TempDir()}
+			in := ClosedLoopRunInput{RunID: "run-1", Root: ReplayRoot{Worktree: dir, Checkpoint: &CheckpointState{Case1Checkpoint: Case1Checkpoint{Kind: "spike"}}}, Model: "test/model", Limits: ClosedLoopLimits{TimeoutMS: 10000, MaxAttempts: 1, MaxTokens: 200}, Task: ClosedLoopTask{Fence: "value"}, Enabled: true}
+			obs, err := a.run(t.Context(), in)
+			if err != nil || !obs.Converged || obs.Proof != "pass" || len(obs.Children) != 2 || obs.Children[0].Proof != "fail" || obs.Children[1].Proof != "pass" || !validCheckpointChildren(&in.Root.Checkpoint.Case1Checkpoint, obs) {
+				t.Fatalf("observation = %+v, %v", obs, err)
+			}
+			baselineOnly := obs
+			baselineOnly.Children = []CheckpointChild{{ID: "child-spike", Kind: "spike", Proof: "pass", Evidence: "baseline-proof-pass"}}
+			if validCheckpointChildren(&in.Root.Checkpoint.Case1Checkpoint, baselineOnly) {
+				t.Fatal("baseline accepted as implementation proof")
+			}
+			assertClosedLoopArtifact(t, dir, "value", "ready")
+			step := filepath.Join(a.archiveDir, in.RunID, "03-build")
+			assertClosedLoopArtifact(t, step, "diff.patch", "+ready")
+			assertClosedLoopArtifact(t, step, "proof-cmd.json", "cat value")
 		})
 	}
 }

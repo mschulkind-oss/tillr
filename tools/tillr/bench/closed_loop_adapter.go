@@ -640,7 +640,9 @@ func parseSeatAction(text string) (seatAction, error) {
 		if _, err := decodeActionObject(string(action.Slice)); err != nil {
 			return action, errors.New("split needs one actionable slice")
 		}
-	case "done", "spike", "question", "cord":
+	case "done":
+		action.Slice = obj["slice"]
+	case "spike", "question", "cord":
 	default:
 		return action, errors.New("unknown seat action")
 	}
@@ -855,6 +857,21 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 		out.ChangedPlanMS = &t
 		return action.Summary + "\n" + string(action.Slice)
 	}
+	buildChild := func(instructions string) error {
+		return worktree(func(dir string) error {
+			patch, launched, err := attempt("build", dir, "Implement only the child slice: "+instructions)
+			if err != nil || !launched {
+				return err
+			}
+			if len(patch) > 0 {
+				if _, err := git(ctx, where, nil, patch, "apply", "-"); err != nil {
+					return err
+				}
+			}
+			out.Children = append(out.Children, CheckpointChild{ID: "child-split", Kind: "split", Proof: out.Proof, Evidence: "child-proof-" + out.Proof})
+			return nil
+		})
+	}
 	spike := func(hint string, measure bool) (string, error) {
 		var findings string
 		err := worktree(func(dir string) error {
@@ -873,7 +890,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 					return err
 				}
 			}
-			action, launched, err := seat("spike", readOnly, dir, "Inspect probable fix and preservation risks; do not edit. Return action \"spike\" (or \"split\" with a slice) and concise findings in summary. "+hint+" Baseline proof: "+verdict, &step)
+			action, _, err := seat("spike", readOnly, dir, "Inspect probable fix and preservation risks; do not edit. Return action \"spike\" (or \"split\" with a slice) and concise findings in summary. "+hint+" Baseline proof: "+verdict, &step)
 			if err != nil {
 				return err
 			}
@@ -883,10 +900,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 					findings += "\n" + string(action.Slice)
 				}
 			}
-			if measure && launched {
-				if findings == "" && verdict == "pass" {
-					verdict = "missing"
-				}
+			if measure {
 				out.Children = append(out.Children, CheckpointChild{ID: "child-spike", Kind: "spike", Proof: verdict, Evidence: "baseline-proof-" + verdict})
 			}
 			return nil
@@ -911,20 +925,7 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 			}
 			if action.Action == "split" {
 				_ = plan(action)
-				err := worktree(func(dir string) error {
-					patch, launched, err := attempt("build", dir, "Implement only the child slice: "+string(action.Slice))
-					if err != nil || !launched {
-						return err
-					}
-					if len(patch) > 0 {
-						if _, err := git(ctx, where, nil, patch, "apply", "-"); err != nil {
-							return err
-						}
-					}
-					out.Children = append(out.Children, CheckpointChild{ID: "child-split", Kind: "split", Proof: out.Proof, Evidence: "child-proof-" + out.Proof})
-					return nil
-				})
-				if err != nil {
+				if err := buildChild(string(action.Slice)); err != nil {
 					return out, err
 				}
 			}
@@ -934,16 +935,14 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 				return out, err
 			}
 			if findings != "" {
-				action, launched, err := seat("design", readOnly, where, hint+"Use the spike findings to specify the next bounded step, not implementation. "+findings, new(string))
+				action, _, err := seat("design", readOnly, where, hint+"Use the spike findings to specify one executable next slice, not implementation. Return done with the plan in summary, or split with the slice. "+findings, new(string))
 				if err != nil {
 					return out, err
 				}
-				if launched {
-					n++
-				}
-				if plan(action) != "" && out.Children[0].Proof == "pass" {
-					out.Proof = "pass"
-					out.Converged = true
+				if instructions := plan(action); instructions != "" {
+					if err := buildChild(instructions); err != nil {
+						return out, err
+					}
 				}
 			}
 		default:

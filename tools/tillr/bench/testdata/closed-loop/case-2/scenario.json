@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "item_id": "defect-5dd0e9bf9846",
+  "scenario": "offered-format-repair",
+  "provenance": {
+    "replay_record": "docs/reference/closed-loop-pilot-replay-record.md",
+    "base_fixture": "The witness commits dirty source and mirror files before staging the offered landing."
+  },
+  "witness": {
+    "file": "tools/tillr-drain/drain/landing_call_test.go",
+    "test": "TestPilotOfferedFormatRepair"
+  },
+  "controls": {
+    "format_only_refusal": "Format proof clears only format; missing pack proof settles as a gate refusal.",
+    "outside_fence": "A commit outside allowed paths remains a scope escape.",
+    "restart": "After restart each check retains its outcome and exactly one recovery action; the gate refusal does not offer another worker session."
+  }
+}

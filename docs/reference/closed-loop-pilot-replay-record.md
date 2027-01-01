@@ -110,3 +110,12 @@ Blinded reviews and surveys exposed two harness improvements:
 
 1. Pass the proof command and named test summary to reviewers and surveys alongside `pass` or `fail`. A targeted overlay check and a full-suite proof are different evidence.
 2. Tell the `spike` seat to end with a standalone JSON action block, with no prose on the same line or after it. A sound diagnosis should not be lost because the action is embedded inline.
+
+## Durable scenario witnesses
+
+The corpus keeps the pilot's deterministic witnesses separate from live seat replays:
+
+- [Case 1: fixture-diet recovery](../../tools/tillr/bench/testdata/closed-loop/case-1/scenario.json) pins both historical comparison bases and links the retry authorization and repeated-fault assertions. End-to-end landing remains unproven until Slice 1 completes through landing and parent settlement.
+- [Case 2: offered format repair](../../tools/tillr/bench/testdata/closed-loop/case-2/scenario.json) links the dirty-base witness. Format-only proof does not clear the pack refusal, including after restart, and the outside-fence control remains a scope escape.
+
+Run both witnesses with `go test -C tools/tillr-drain -count=1 ./drain -run '^TestPilot(RunRecovery|OfferedFormatRepair)$'`. The benchmark's spike regression tests cover a separate boundary: a green baseline with no child edit cannot converge, and an executable design must launch a build whose edit passes independent proof. They do not establish that a live Case 1 replay lands.

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "item_id": "item-request-7d9c204113",
+  "scenario": "drain-test-fixture-diet",
+  "provenance": {
+    "replay_record": "docs/reference/closed-loop-pilot-replay-record.md",
+    "checkpoint_shas": [
+      "f4beaabbe280825f61ffeacfcb5729793c3affc7",
+      "3d7725f9e70ebf565e4007fdf2415be4d470a9d8"
+    ]
+  },
+  "witness": {
+    "file": "tools/tillr-drain/drain/item_fault_pass_admission_test.go",
+    "test": "TestPilotRunRecovery"
+  },
+  "controls": {
+    "missing_authorization": "Missing retry authorization refuses dispatch.",
+    "repeated_fault": "Repeated resume faults do not consume a retry."
+  },
+  "end_to_end_landing": "unproven"
+}

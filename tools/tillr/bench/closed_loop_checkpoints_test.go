@@ -218,11 +218,7 @@ func TestPilotCheckpointReplay(t *testing.T) {
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("child: %s (%v)", out, err)
 				}
-				kind := "split"
-				if state.Kind == "spike" {
-					kind = "spike"
-				}
-				observation.Children = []bench.CheckpointChild{{ID: "child-proof", Kind: kind, Proof: "pass", Evidence: "candidate checkpoint marker validated"}}
+				observation.Children = []bench.CheckpointChild{{ID: "child-proof", Kind: "split", Proof: "pass", Evidence: "candidate checkpoint marker validated"}}
 			}
 			*out.(*bench.ClosedLoopObservation) = observation
 			return nil

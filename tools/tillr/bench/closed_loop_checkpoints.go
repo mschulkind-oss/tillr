@@ -168,7 +168,7 @@ func validCheckpointChildren(checkpoint *Case1Checkpoint, o ClosedLoopObservatio
 			return false
 		}
 		seen[child.ID] = true
-		proved = proved || child.Proof == "pass" && (checkpoint.Kind == "forced-split" && child.Kind == "split" || checkpoint.Kind == "spike" && child.Kind == "spike")
+		proved = proved || child.Proof == "pass" && child.Kind == "split"
 	}
 	return !o.Converged || checkpoint.Kind == "tricky" || proved
 }

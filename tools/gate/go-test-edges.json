@@ -2220,6 +2220,22 @@
     },
     "builds": [
       "github.com/mschulkind-oss/tillr-store"
+    ],
+    "read_tests": {
+      "docs/reference/closed-loop-pilot-replay-record.md": [
+        "TestClosedLoopScenarioCorpus"
+      ],
+      "tools/tillr-drain/drain/item_fault_pass_admission_test.go": [
+        "TestClosedLoopScenarioCorpus"
+      ],
+      "tools/tillr-drain/drain/landing_call_test.go": [
+        "TestClosedLoopScenarioCorpus"
+      ]
+    },
+    "reads": [
+      "docs/reference/closed-loop-pilot-replay-record.md",
+      "tools/tillr-drain/drain/item_fault_pass_admission_test.go",
+      "tools/tillr-drain/drain/landing_call_test.go"
     ]
   },
   "github.com/mschulkind-oss/tillr/cmd/pack-sync-check": {

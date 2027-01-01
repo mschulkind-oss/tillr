@@ -4,11 +4,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr/bench"
 )
@@ -17,6 +19,7 @@ const usage = `usage:
   tillr-bench shortlist --root <repo> [--json]
   tillr-bench freeze --root <repo> --out <dir> <run-id>...
   tillr-bench dry-run --records <dir> [--scratch <dir>] [--gate-bin <path>] [--store-bin <path>] [<task-id>...]
+  tillr-bench closed-loop snapshot --item <id> --out <new-dir> [--root <dir>]
   tillr-bench closed-loop --manifest <file> --check
   tillr-bench closed-loop --manifest <file> --runner <path> --reviewer <path> [--scratch <dir>] [--store-bin <path>]
   tillr-bench closed-loop --report <file> --owner-review <file>
@@ -165,6 +168,9 @@ func dryRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func closedLoop(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "snapshot" {
+		return closedLoopSnapshot(ctx, args[1:], stderr)
+	}
 	fs := flag.NewFlagSet("closed-loop", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	manifest := fs.String("manifest", "", "versioned paired manifest")
@@ -238,6 +244,28 @@ func closedLoop(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(report); err != nil {
 		return fail(err)
+	}
+	return 0
+}
+
+func closedLoopSnapshot(ctx context.Context, args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("closed-loop snapshot", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := fs.String("root", ".", "repository root containing .tillr/state.db")
+	item := fs.String("item", "", "item ID to capture")
+	out := fs.String("out", "", "new output directory for snapshot.json and events.jsonl")
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 || strings.TrimSpace(*item) == "" || strings.TrimSpace(*out) == "" {
+		fmt.Fprintln(stderr, "tillr-bench closed-loop snapshot requires --item and --out and accepts no positional arguments")
+		return 2
+	}
+	if err := bench.CaptureClosedLoopSnapshot(ctx, *root, *item, *out); err != nil {
+		fmt.Fprintf(stderr, "tillr-bench closed-loop snapshot: %v\n", err)
+		return 1
 	}
 	return 0
 }

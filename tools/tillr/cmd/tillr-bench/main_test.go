@@ -275,3 +275,20 @@ func TestClosedLoopCheckFixtureAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestClosedLoopSnapshotCommand(t *testing.T) {
+	for _, tc := range []struct {
+		args     []string
+		code     int
+		contains string
+	}{
+		{[]string{"--help"}, 0, "-root"},
+		{[]string{"--item", "item-a"}, 2, "requires --item and --out"},
+		{[]string{"--item", "item-a", "--out", "bundle", "--root", t.TempDir()}, 1, "open state database"},
+	} {
+		code, out, errs := runCLI(append([]string{"closed-loop", "snapshot"}, tc.args...)...)
+		if code != tc.code || !strings.Contains(out+errs, tc.contains) {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", tc.args, code, out, errs)
+		}
+	}
+}
