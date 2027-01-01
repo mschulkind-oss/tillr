@@ -411,6 +411,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	}
 	defer l.heavyState.Mu.Unlock()
 	l.heavyState.Running = true
+	l.activity.generation.Add(1)
 	if faultRetry {
 		l.heavyState.FaultRetried = tip
 	}
@@ -575,6 +576,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					l.heavyState.Mu.Lock()
 					if l.heavyState.Wanted == newest {
 						l.heavyState.Running = false
+						l.activity.generation.Add(1)
 						l.heavyState.Mu.Unlock()
 						return
 					}
@@ -583,6 +585,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					if due, reason = l.heavyCadenceDue(heavyCtx, newest); namedRecoveryOwnsHeavyAdmission(reason) || !due && !l.claimDeferredBypass(heavyCtx, newest) {
 						l.heavyState.Mu.Lock()
 						l.heavyState.Running = false
+						l.activity.generation.Add(1)
 						l.heavyState.Mu.Unlock()
 						return
 					}
@@ -590,12 +593,14 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
 					l.heavyState.Mu.Lock()
 					l.heavyState.Running = false
+					l.activity.generation.Add(1)
 					l.heavyState.Mu.Unlock()
 					return
 				}
 				continue
 			}
 			l.heavyState.Running = false
+			l.activity.generation.Add(1)
 			l.heavyState.Mu.Unlock()
 			return
 		}
@@ -1469,12 +1474,14 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 				if namedRecoveryOwnsHeavyAdmission(reason) || !due && (!superseded || reason == heavycadence.RedChecksUnproved) && !l.claimDeferredBypass(heavyCtx, checkTip) {
 					l.heavyState.Mu.Lock()
 					l.heavyState.Running = false
+					l.activity.generation.Add(1)
 					l.heavyState.Mu.Unlock()
 					return
 				}
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
 					l.heavyState.Mu.Lock()
 					l.heavyState.Running = false
+					l.activity.generation.Add(1)
 					l.heavyState.Mu.Unlock()
 					return
 				}
@@ -1482,6 +1489,7 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 			}
 		}
 		l.heavyState.Running = false
+		l.activity.generation.Add(1)
 		l.heavyState.Mu.Unlock()
 		return
 	}
@@ -2465,6 +2473,7 @@ func (l *Loop) startNamedSelectorRecovery(ctx context.Context, tip string, plan 
 	}
 	l.heavyState.RedSelectorReconciliations[key] = true
 	l.heavyState.Running = true
+	l.activity.generation.Add(1)
 	l.heavyState.WG.Add(1)
 	l.heavyState.Mu.Unlock()
 
@@ -2489,6 +2498,7 @@ func (l *Loop) startNamedSelectorRecovery(ctx context.Context, tip string, plan 
 		defer func() {
 			l.heavyState.Mu.Lock()
 			l.heavyState.Running = false
+			l.activity.generation.Add(1)
 			l.heavyState.Mu.Unlock()
 		}()
 		if len(unresolved) == 0 {

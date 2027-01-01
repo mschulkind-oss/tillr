@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -129,18 +130,18 @@ func TestRecorderTriggerCooldownArtifactsAndRetention(t *testing.T) {
 	cfg := RecorderConfig{Interval: 5 * time.Millisecond, Cooldown: 35 * time.Millisecond, Retain: 2, CPUPercent: 80, GoroutineLimit: 500, Now: time.Now, Sampler: func() (Sample, error) {
 		n := samples.Add(1)
 		return Sample{CPU: time.Duration(n) * 10 * time.Millisecond, Goroutines: 1}, nil
-	}, Capture: func(_ context.Context, root string, _ *http.Client, reason string, s Sample, now func() time.Time) error {
+	}, Capture: func(_ context.Context, root string, _ *http.Client, reason string, s Sample, now func() time.Time) (CaptureResult, error) {
 		n := captures.Add(1)
 		dir := filepath.Join(root, ".tillr", "loop", "profiles", now().Format("20060102T150405Z")+"-"+reason+"-"+fmt.Sprint(n))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
+			return CaptureResult{}, err
 		}
 		for _, name := range captureArtifacts() {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte("sample"), 0o600); err != nil {
-				return err
+				return CaptureResult{}, err
 			}
 		}
-		return nil
+		return CaptureResult{}, nil
 	}}
 	StartRecorder(ctx, root, nil, cfg, nil)
 	deadline := time.Now().Add(time.Second)
@@ -194,7 +195,9 @@ func TestRecorderWritesSustainedPressureBreachSummary(t *testing.T) {
 				IORateMBPerSec: 1_000_000, IOSyscallsPerSec: 1_000_000, NetRateMBPerSec: 1_000_000,
 				OpenFDs: 10_000, WALBytes: 1 << 60, PressureCPU: 300, PressureAllocMB: 200, PressureIOMB: 300,
 				Sampler: func() (Sample, error) { return tc.sample(calls.Add(1)), nil },
-				Capture: func(context.Context, string, *http.Client, string, Sample, func() time.Time) error { return nil },
+				Capture: func(context.Context, string, *http.Client, string, Sample, func() time.Time) (CaptureResult, error) {
+					return CaptureResult{}, nil
+				},
 			}
 			recorder := StartRecorder(context.Background(), root, nil, cfg, func(format string, args ...any) {
 				logs <- fmt.Sprintf(format, args...)
@@ -250,7 +253,9 @@ func TestRecorderClearsPressureMarkerWhenQuietAndRewritesAfterRebreach(t *testin
 			}
 			return Sample{CPU: cpu[i]}, nil
 		},
-		Capture: func(context.Context, string, *http.Client, string, Sample, func() time.Time) error { return nil },
+		Capture: func(context.Context, string, *http.Client, string, Sample, func() time.Time) (CaptureResult, error) {
+			return CaptureResult{}, nil
+		},
 	}
 	recorder := StartRecorder(context.Background(), root, nil, cfg, nil)
 	defer recorder.Close()
@@ -306,7 +311,8 @@ func TestCaptureWritesCompleteArtifactSetAndMetrics(t *testing.T) {
 	})}
 	now := func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	sample := Sample{CPUPercent: 91, Goroutines: 7, HeapBytes: 42, TotalAllocBytes: 99, GCCPUFraction: .125, RSSBytes: 123, AllocMBPerSec: 180, IORCharMBPerSec: 60, IOWCharMBPerSec: 50, NetRxMBPerSec: 30, NetTxMBPerSec: 25, OpenFDs: 600, WALBytes: 1 << 27}
-	if err := capture(context.Background(), root, client, "net-rate", sample, now); err != nil {
+	captured, err := capture(context.Background(), root, client, "net-rate", sample, now)
+	if err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(root, ".tillr", "loop", "profiles", "20260102T030405Z-net-rate")
@@ -322,6 +328,9 @@ func TestCaptureWritesCompleteArtifactSetAndMetrics(t *testing.T) {
 	var metrics CaptureMeta
 	if err := json.Unmarshal(raw, &metrics); err != nil {
 		t.Fatal(err)
+	}
+	if captured.Path != dir || captured.CapturedAt != metrics.Timestamp {
+		t.Fatalf("capture result %+v does not match %s at %s", captured, dir, metrics.Timestamp)
 	}
 	if metrics.Trigger != "net-rate" || metrics.CPUPercent != 91 || metrics.AllocMBPerSec != 180 || metrics.OpenFDs != 600 || metrics.WALBytes != 1<<27 {
 		t.Fatalf("metrics=%+v", metrics)
@@ -341,7 +350,7 @@ func TestCaptureFailuresStageAndRemoveWithoutDisturbingRetainedCaptures(t *testi
 	start := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	for attempt := range retain + 1 {
 		now := func() time.Time { return start.Add(time.Duration(attempt) * time.Second) }
-		if err := capture(context.Background(), root, busy, "cpu", Sample{Goroutines: 7}, now); err == nil {
+		if _, err := capture(context.Background(), root, busy, "cpu", Sample{Goroutines: 7}, now); err == nil {
 			t.Fatalf("attempt %d: capture succeeded against busy CPU profiler", attempt)
 		}
 	}
@@ -404,5 +413,102 @@ func seedCapture(t *testing.T, dir string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("sample"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestRecorderIdleDrainPressure(t *testing.T) {
+	const interval = time.Millisecond
+	idle := ActivitySnapshot{OK: true}
+	cpu := Sample{CPU: 1210 * time.Microsecond}
+	alloc := Sample{TotalAllocBytes: 427 * (1 << 20) / 1000}
+	read := Sample{IORCharBytes: 60 * (1 << 20) / 1000}
+	busyCPU := Sample{CPU: 2 * time.Millisecond}
+	for _, tc := range []struct {
+		name      string
+		delta     Sample
+		activity  func(int) ActivitySnapshot
+		want      []string
+		interrupt int
+	}{
+		{name: "121-percent CPU", delta: cpu, want: []string{"idle_drain_pressure"}},
+		{name: "427 MB/s allocations", delta: alloc, want: []string{"", "idle_drain_pressure"}},
+		{name: "read characters", delta: read, want: []string{"idle_drain_pressure"}},
+		{name: "brief spike", delta: cpu, interrupt: 2},
+		{name: "missing sample", delta: cpu, interrupt: -3},
+		{name: "busy workers", delta: cpu, activity: func(int) ActivitySnapshot { return ActivitySnapshot{Workers: 1, OK: true} }},
+		{name: "busy gates", delta: cpu, activity: func(int) ActivitySnapshot { return ActivitySnapshot{Gates: 1, OK: true} }},
+		{name: "activity between samples", delta: cpu, activity: func(n int) ActivitySnapshot { return ActivitySnapshot{Generation: uint64(n), OK: true} }},
+		{name: "unknown activity", delta: cpu, activity: func(int) ActivitySnapshot { return ActivitySnapshot{} }},
+		{name: "busy to idle and back under generic latch", delta: busyCPU, activity: func(n int) ActivitySnapshot {
+			if n <= 3 || n == 16 {
+				return ActivitySnapshot{Workers: 1, OK: true}
+			}
+			return idle
+		}, want: []string{"", "idle_drain_pressure", "cleared", "idle_drain_pressure"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sample Sample
+			var n int // only accessed by the sampling goroutine
+			done := make(chan struct{})
+			var events []PressureBreach
+			cfg := RecorderConfig{
+				Interval: interval, CPUPercent: 1_000_000, AllocRateMBPerSec: 1_000_000,
+				Sampler: func() (Sample, error) {
+					n++
+					if n == 40 {
+						close(done)
+					}
+					if n == -tc.interrupt {
+						return Sample{}, fmt.Errorf("sample unavailable")
+					}
+					if (tc.interrupt == 0 || tc.interrupt > 0 && n <= tc.interrupt || tc.interrupt < 0 && n <= 6) && n <= 26 {
+						sample.CPU += tc.delta.CPU
+						sample.TotalAllocBytes += tc.delta.TotalAllocBytes
+						sample.IORCharBytes += tc.delta.IORCharBytes
+					}
+					return sample, nil
+				},
+				ActivitySnapshot: func() ActivitySnapshot {
+					if tc.activity != nil {
+						return tc.activity(n)
+					}
+					return idle
+				},
+				OnPressure: func(b *PressureBreach) {
+					if b == nil {
+						events = append(events, PressureBreach{BugSignal: "cleared"})
+					} else {
+						events = append(events, *b)
+					}
+				},
+			}
+			root := t.TempDir()
+			cfg.Capture = func(_ context.Context, _ string, _ *http.Client, trigger string, _ Sample, _ func() time.Time) (CaptureResult, error) {
+				return CaptureResult{Path: filepath.Join(root, trigger), CapturedAt: "2027-01-01T00:00:00Z"}, nil
+			}
+			r := StartRecorder(t.Context(), root, nil, cfg, nil)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				r.Close()
+				t.Fatal("recorder did not sample")
+			}
+			r.Close()
+			var got []string
+			for _, b := range events {
+				got = append(got, b.BugSignal)
+				if b.BugSignal == "idle_drain_pressure" && (b.ConsecutiveCaptures != 3 || b.ActiveWorkers == nil || *b.ActiveWorkers != 0 || b.ActiveGates == nil || *b.ActiveGates != 0 || b.ProfilePath != filepath.Join(root, "idle_drain_pressure") || b.ProfileCapturedAt != "2027-01-01T00:00:00Z") {
+					t.Errorf("incomplete idle breach: %+v", b)
+				}
+			}
+			// All sustained episodes also clear once sampling goes quiet.
+			want := append([]string(nil), tc.want...)
+			if len(want) > 0 {
+				want = append(want, "cleared")
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("pressure events = %q, want %q", got, want)
+			}
+		})
 	}
 }

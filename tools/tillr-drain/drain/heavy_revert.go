@@ -640,7 +640,9 @@ func (l *Loop) judgeRequired(ctx context.Context, candidate *Candidate) (string,
 	}
 	failed := []string{}
 	for _, id := range ids {
+		finish := l.trackPressureActivity(&l.activity.otherGates)
 		check, err := step.JudgeRequired(withRequiredChange(ctx, candidate.BaseSHA, candidate.HeadSHA), candidate.Worktree, id, selectors[id])
+		finish()
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", err
@@ -781,7 +783,9 @@ func (l *Loop) checksStillRedAtTip(ctx context.Context, proved string, checks []
 	}
 	var kept []HeavyCheck
 	for _, check := range checks {
+		finish := l.trackPressureActivity(&l.activity.otherGates)
 		red, err := runner.Replay(ctx, tip, check.CheckID, "does the proof failure still fail on the tip")
+		finish()
 		if err != nil {
 			if ctx.Err() != nil || cleanupLost(err) {
 				return nil, err

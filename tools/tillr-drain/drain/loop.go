@@ -38,6 +38,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
+	"github.com/mschulkind-oss/tillr-drain/internal/pprofsock"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
@@ -677,8 +678,8 @@ type Loop struct {
 	infraLines map[string]string
 	// gateBudget is the resolved bound on a tick's gate wall time: cfg.GateBudget when it
 	// named one, DefaultGateBudget otherwise.
-	gateBudget    time.Duration
-	gatesInFlight int
+	gateBudget time.Duration
+	activity   loopActivity
 	// build is the binary this loop is running, read once when the loop is built. It is
 	// printed before the first tick and written into every result record, so a record names
 	// the build that made it (build.go).
@@ -847,6 +848,67 @@ type Loop struct {
 	ownerAnswerMu    sync.Mutex
 	ownerAnswerBlobs map[string]string
 	priority         *ProcessPriority
+}
+
+// loopActivity groups the counters used to distinguish a busy daemon from an
+// idle one. mu guards the local counts and readiness flag; the generation also
+// covers gate trackers that already have their own locks.
+type loopActivity struct {
+	gatesInFlight       int
+	workers, otherGates int
+	ready               bool
+	generation          atomic.Uint64
+}
+
+func (l *Loop) trackPressureActivity(count *int) func() {
+	l.mu.Lock()
+	*count++
+	l.activity.generation.Add(1)
+	l.mu.Unlock()
+	return func() {
+		l.mu.Lock()
+		*count--
+		l.activity.generation.Add(1)
+		l.mu.Unlock()
+	}
+}
+
+// ActivitySnapshotProvider watches the executors owned by this loop. Check for
+// detached processes from a previous loop before starting it; once those are gone,
+// local activity accounting avoids a recurring process-table scan on idle drains.
+func (l *Loop) ActivitySnapshotProvider() func() pprofsock.ActivitySnapshot {
+	var mu sync.Mutex
+	checkInherited := l.cfg.Store != ""
+	if checkInherited {
+		live, _, err := liveRunProcessIDs(l.cfg.Store)
+		checkInherited = err != nil || len(live) > 0
+	}
+	return func() pprofsock.ActivitySnapshot {
+		mu.Lock()
+		defer mu.Unlock()
+		generation := l.activity.generation.Load()
+		l.mu.Lock()
+		workers, gates, ready := l.activity.workers, l.activity.gatesInFlight+l.activity.otherGates, l.activity.ready
+		l.mu.Unlock()
+		if !ready {
+			return pprofsock.ActivitySnapshot{}
+		}
+		if checkInherited && workers == 0 && gates == 0 {
+			live, _, err := liveRunProcessIDs(l.cfg.Store)
+			if err != nil || len(live) > 0 {
+				// A detached run marker can belong to a worker or a gate.
+				return pprofsock.ActivitySnapshot{}
+			}
+			checkInherited = false
+		}
+		l.baseReplayMu.Lock()
+		gates += l.activeBaseReplays
+		l.baseReplayMu.Unlock()
+		if l.heavyInFlight() {
+			gates++
+		}
+		return pprofsock.ActivitySnapshot{Workers: workers, Gates: gates, Generation: generation, OK: generation == l.activity.generation.Load()}
+	}
 }
 
 func (l *Loop) isActive(runID string) bool {
@@ -1553,9 +1615,15 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	defer stopStartupHousekeeping()
 	l.reportf("loop: startup ready in %s (safety/reconciliation=%s documents=%s lane staging=%s actor seed=%s)\n", time.Since(startupStarted).Round(time.Millisecond), safetyStartupTime.Round(time.Millisecond), documentStartupTime.Round(time.Millisecond), laneStartupTime.Round(time.Millisecond), actorSeedStartupTime.Round(time.Millisecond))
 	startupSpan.End("ready")
+	l.mu.Lock()
+	l.activity.ready = true
+	l.mu.Unlock()
 	_, shutdownSpan := tlog.Start(ctx, tlog.DrainStart, tlog.Info, "loop_shutdown")
 	defer func() { shutdownSpan.End(tlogOutcome(err), tlog.Str("stop_reason", result.Stop)) }()
 	err = l.runPasses(ctx, &result)
+	l.mu.Lock()
+	l.activity.ready = false
+	l.mu.Unlock()
 	if err != nil || result.Stop == StopFault {
 		l.markFaultExit()
 	}
@@ -6267,7 +6335,8 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 	}
 	l.mu.Lock()
-	l.gatesInFlight++
+	l.activity.gatesInFlight++
+	l.activity.generation.Add(1)
 	l.mu.Unlock()
 	var gate GateOutcome
 	var stalledGateCount int
@@ -6291,8 +6360,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		if startErr != nil {
 			l.mu.Lock()
-			stalledGateCount = l.gatesInFlight
-			l.gatesInFlight--
+			stalledGateCount = l.activity.gatesInFlight
+			l.activity.gatesInFlight--
+			l.activity.generation.Add(1)
 			l.mu.Unlock()
 			endGate()
 			err = startErr
@@ -6308,8 +6378,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				return d, err
 			})
 			l.mu.Lock()
-			stalledGateCount = l.gatesInFlight
-			l.gatesInFlight--
+			stalledGateCount = l.activity.gatesInFlight
+			l.activity.gatesInFlight--
+			l.activity.generation.Add(1)
 			l.mu.Unlock()
 			if waitErr != nil {
 				if !l.keepsDetachedGateOnCancel() {
@@ -6352,8 +6423,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		// across gate execution (D-SN2).
 		if lockErr := l.checkRestartAdmission(gateCtx, true); lockErr != nil {
 			l.mu.Lock()
-			stalledGateCount = l.gatesInFlight
-			l.gatesInFlight--
+			stalledGateCount = l.activity.gatesInFlight
+			l.activity.gatesInFlight--
+			l.activity.generation.Add(1)
 			l.mu.Unlock()
 			gatePermit.Release()
 			endGate()
@@ -6365,8 +6437,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		gate, err = l.cfg.Steps.Gate(gateCtx, candidate)
 		endGate()
 		l.mu.Lock()
-		stalledGateCount = l.gatesInFlight
-		l.gatesInFlight--
+		stalledGateCount = l.activity.gatesInFlight
+		l.activity.gatesInFlight--
+		l.activity.generation.Add(1)
 		l.mu.Unlock()
 	}
 	gatePermit.Release()
@@ -9141,6 +9214,7 @@ func (l *Loop) runStepsGate(ctx context.Context, c Candidate) (GateOutcome, erro
 	defer permit.Release()
 	waitMS := permit.QueueWait.Milliseconds()
 	c.GateQueueWaitMS = &waitMS
+	defer l.trackPressureActivity(&l.activity.otherGates)()
 	return l.cfg.Steps.Gate(ctx, c)
 }
 

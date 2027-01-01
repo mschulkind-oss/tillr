@@ -13,7 +13,7 @@ import (
 func (l *Loop) gateCount() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.gatesInFlight
+	return l.activity.gatesInFlight
 }
 
 func (s *ProcessSteps) firstStallHold(ctx context.Context, c Candidate, observations []StallObservation) (*gateStallHold, error) {

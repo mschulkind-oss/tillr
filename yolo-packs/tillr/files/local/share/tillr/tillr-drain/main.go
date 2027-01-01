@@ -2353,7 +2353,8 @@ func loopFace(args []string) int {
 		// Deferred after the server close, so the recorder is joined before the socket closes.
 		recorderStore := *path
 		recorder := pprofsock.StartRecorder(ctx, *root, pprofsock.Client(pprofServer.Path()), pprofsock.RecorderConfig{
-			WALPath: filepath.Join(*root, ".tillr", "state.db-wal"),
+			WALPath:          filepath.Join(*root, ".tillr", "state.db-wal"),
+			ActivitySnapshot: loop.ActivitySnapshotProvider(),
 			OnPressure: func(breach *pprofsock.PressureBreach) {
 				if err := storelog.RecordPerfPressure(context.WithoutCancel(ctx), recorderStore, breach, time.Now().UTC()); err != nil {
 					fmt.Fprintf(os.Stderr, "warning: could not record perf pressure event: %v\n", err)

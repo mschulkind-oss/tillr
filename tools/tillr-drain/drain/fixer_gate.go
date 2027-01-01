@@ -356,7 +356,9 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 				return nil, false, semErr
 			}
 			started := time.Now()
+			finish := l.trackPressureActivity(&l.activity.otherGates)
 			answer, output = step.fixerCheck(ctx, *c, id)
+			finish()
 			permit.Release()
 			dur := time.Since(started).Milliseconds()
 			totalDurationMS += dur
@@ -957,7 +959,9 @@ func (l *Loop) checkNewCasesOnTip(ctx context.Context, c Candidate, tNew []strin
 				if !strings.HasPrefix(id, goTestPrefix) && !fixerHeavyDeclaration(work, id) {
 					continue
 				}
+				finish := l.trackPressureActivity(&l.activity.otherGates)
 				chk, jerr := reqStep.JudgeRequired(context.WithValue(ctx, heavyRepairKey{}, true), work, id, "")
+				finish()
 				if jerr != nil {
 					continue
 				}

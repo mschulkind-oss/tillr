@@ -1722,6 +1722,7 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 			check HeavyCheck
 			jErr  error
 		)
+		finish := l.trackPressureActivity(&l.activity.otherGates)
 		if hasReq {
 			check, jErr = reqStep.JudgeRequired(repairCtx, work, id, "")
 		} else {
@@ -1735,6 +1736,7 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 				}
 			}
 		}
+		finish()
 		if jErr != nil {
 			if ctx.Err() != nil {
 				return false, "", ctx.Err()

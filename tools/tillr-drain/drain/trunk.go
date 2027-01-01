@@ -2414,6 +2414,7 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 	}
 	base := state.WatermarkSHA
 	out, err := restartWork(ctx, l, func(child context.Context) (RollingOutcome, error) {
+		defer l.trackPressureActivity(&l.activity.otherGates)()
 		return step.Rolling(child, base, mainSHA)
 	})
 	if err != nil {
@@ -3131,7 +3132,9 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 	for _, id := range touched {
 		gate.CheckReads[id] = redState.checkReads[id]
 		if hasReq {
+			finish := l.trackPressureActivity(&l.activity.otherGates)
 			chk, jerr := reqStep.JudgeRequired(withRequiredChange(ctx, candidate.BaseSHA, candidate.HeadSHA), candidate.Worktree, id, "")
+			finish()
 			if jerr != nil {
 				if ctx.Err() != nil {
 					return false, false, jerr
@@ -3164,7 +3167,9 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 			}
 			continue
 		}
+		finish := l.trackPressureActivity(&l.activity.otherGates)
 		out, rerr := replayStep.Replay(ctx, *candidate, candidate.HeadSHA, []string{id})
+		finish()
 		if rerr != nil {
 			if ctx.Err() != nil {
 				return false, false, rerr

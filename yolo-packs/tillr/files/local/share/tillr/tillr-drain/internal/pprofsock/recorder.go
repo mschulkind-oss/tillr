@@ -63,7 +63,28 @@ type Sample struct {
 }
 
 type Sampler func() (Sample, error)
-type CaptureFunc func(context.Context, string, *http.Client, string, Sample, func() time.Time) error
+type CaptureResult struct {
+	Path       string
+	CapturedAt string
+}
+
+type CaptureFunc func(context.Context, string, *http.Client, string, Sample, func() time.Time) (CaptureResult, error)
+
+type ActivitySnapshot struct {
+	Workers, Gates int
+	Generation     uint64
+	OK             bool
+}
+
+func (s ActivitySnapshot) idle() bool { return s.OK && s.Workers == 0 && s.Gates == 0 }
+
+const (
+	idleDrainPressure   = "idle_drain_pressure"
+	idleCPUThreshold    = 50
+	idleAllocThreshold  = 50
+	idleIOThreshold     = 50
+	idlePressureWindows = 3
+)
 
 type RecorderConfig struct {
 	Interval          time.Duration
@@ -84,6 +105,7 @@ type RecorderConfig struct {
 	PressureIOMB      float64
 	PressureCaptures  int
 	OnPressure        func(breach *PressureBreach)
+	ActivitySnapshot  func() ActivitySnapshot
 	Sampler           Sampler
 	Now               func() time.Time
 	Capture           CaptureFunc
@@ -101,6 +123,11 @@ type PressureBreach struct {
 	Timestamp           string  `json:"timestamp"`
 	ConsecutiveCaptures int     `json:"consecutive_captures"`
 	ProfileDirectory    string  `json:"profile_directory"`
+	ProfilePath         string  `json:"profile_path,omitempty"`
+	ProfileCapturedAt   string  `json:"profile_captured_at,omitempty"`
+	ActiveWorkers       *int    `json:"active_workers,omitempty"`
+	ActiveGates         *int    `json:"active_gates,omitempty"`
+	BugSignal           string  `json:"bug_signal,omitempty"`
 	CPUPct              float64 `json:"cpu_pct"`
 	AllocMBPerSec       float64 `json:"alloc_mb_per_sec"`
 	IORCharMBPerSec     float64 `json:"io_rchar_mb_per_sec"`
@@ -248,68 +275,135 @@ func StartRecorder(parent context.Context, root string, client *http.Client, cfg
 		defer ticker.Stop()
 		prior, havePrior := Sample{}, false
 		cpuWindows, allocWindows := 0, 0
-		pressureCPU, pressureAlloc, pressureIO := 0, 0, 0
-		pressureAlerted := false
+		var priorActivity ActivitySnapshot
+		var generic, idle pressureStreak
+		var genericBreach, idleBreach *PressureBreach
+		var idlePublished bool
 		lastCapture := time.Time{}
+		var latestCapture CaptureResult
+		type completedCapture struct {
+			result CaptureResult
+			breach *PressureBreach
+		}
+		captureDone := make(chan completedCapture, 1)
+		var capturing bool
+		var idleSample Sample
+		startCapture := func(trigger string, s Sample, breach *PressureBreach) {
+			capturing = true
+			lastCapture = cfg.Now()
+			cpuWindows, allocWindows = 0, 0
+			r.workers.Add(1)
+			go func() {
+				defer r.workers.Done()
+				result, err := cfg.Capture(ctx, root, client, trigger, s, cfg.Now)
+				if err != nil {
+					logf("warning: automatic pprof capture failed: %v", err)
+					result = CaptureResult{}
+				} else {
+					logf("automatic pprof capture saved (%s, cpu %.0f%%, goroutines %d)", trigger, s.CPUPercent, s.Goroutines)
+					prune(profiles, cfg.Retain)
+				}
+				captureDone <- completedCapture{result, breach}
+			}()
+		}
+		publish := func(b *PressureBreach) {
+			if b.BugSignal != "" || idleBreach == nil {
+				writePressureMarker(profiles, b, logf)
+			}
+			if cfg.OnPressure != nil {
+				cfg.OnPressure(b)
+			}
+			raw, _ := json.Marshal(b)
+			logf("%s", raw)
+		}
+		clear := func() {
+			writePressureMarker(profiles, genericBreach, logf)
+			if cfg.OnPressure != nil {
+				cfg.OnPressure(nil)
+			}
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case capture := <-captureDone:
+				capturing = false
+				if capture.result.Path != "" {
+					latestCapture = capture.result
+				}
+				if capture.breach != nil && capture.breach == idleBreach {
+					idleBreach.setProfile(capture.result)
+					publish(idleBreach)
+					idlePublished = true
+				} else if idleBreach != nil && !idlePublished {
+					startCapture(idleDrainPressure, idleSample, idleBreach)
+				}
 			case <-ticker.C:
+				var before, activity ActivitySnapshot
+				if cfg.ActivitySnapshot != nil {
+					before = cfg.ActivitySnapshot()
+				}
 				next, err := cfg.Sampler()
+				if cfg.ActivitySnapshot != nil {
+					activity = cfg.ActivitySnapshot()
+				}
 				if err != nil {
 					havePrior, cpuWindows, allocWindows = false, 0, 0
+					generic, idle = pressureStreak{}, pressureStreak{}
 					continue
 				}
+				// Bracket both counter reads so activity during either sample
+				// cannot look like a continuously idle window.
+				stableSample := before.idle() && activity.idle() && before.Generation == activity.Generation
+				continuouslyIdle := priorActivity.idle() && stableSample && priorActivity.Generation == activity.Generation
+				priorActivity = activity
+				priorActivity.OK = stableSample
 				if !havePrior {
 					prior, havePrior = next, true
 					continue
 				}
 				next = SampleDelta(prior, next, cfg.Interval)
 				prior = next
-				if next.CPUPercent >= cfg.CPUPercent {
-					cpuWindows++
-				} else {
-					cpuWindows = 0
-				}
-				if next.AllocMBPerSec >= cfg.AllocRateMBPerSec {
-					allocWindows++
-				} else {
-					allocWindows = 0
-				}
-				pressureCPU = sustainedWindow(next.CPUPercent >= cfg.PressureCPU, pressureCPU)
-				pressureAlloc = sustainedWindow(next.AllocMBPerSec >= cfg.PressureAllocMB, pressureAlloc)
-				pressureIO = sustainedWindow(next.IORCharMBPerSec >= cfg.PressureIOMB, pressureIO)
-				if pressureCPU == 0 && pressureAlloc == 0 && pressureIO == 0 && pressureAlerted {
-					pressureAlerted = false
-					if err := clearActivePressure(filepath.Join(root, ".tillr", "loop", "profiles")); err != nil {
-						logf("warning: could not clear pressure marker: %v", err)
-					}
-					if cfg.OnPressure != nil {
-						cfg.OnPressure(nil)
+				cpuWindows = sustainedWindow(next.CPUPercent >= cfg.CPUPercent, cpuWindows)
+				allocWindows = sustainedWindow(next.AllocMBPerSec >= cfg.AllocRateMBPerSec, allocWindows)
+				genericWindows := generic.observe(next, cfg.PressureCPU, cfg.PressureAllocMB, cfg.PressureIOMB)
+				if genericWindows == 0 && genericBreach != nil {
+					genericBreach = nil
+					if idleBreach == nil {
+						clear()
 					}
 				}
-				windows := max(pressureCPU, max(pressureAlloc, pressureIO))
-				if !pressureAlerted && windows >= cfg.PressureCaptures {
-					pressureAlerted = true
-					recordPressureBreach(root, cfg, next, windows, logf)
+				if genericBreach == nil && genericWindows >= cfg.PressureCaptures {
+					genericBreach = newPressureBreach(cfg, profiles, next, activity, genericWindows, "", cfg.PressureCPU, cfg.PressureAllocMB, cfg.PressureIOMB)
+					genericBreach.setProfile(latestCapture)
+					publish(genericBreach)
+				}
+				idleWindows := 0
+				if continuouslyIdle {
+					idleWindows = idle.observe(next, idleCPUThreshold, idleAllocThreshold, idleIOThreshold)
+				} else {
+					idle = pressureStreak{}
+				}
+				if idleWindows == 0 && idleBreach != nil && activity.OK {
+					if !idlePublished {
+						// Pressure recovered before the profile finished. Preserve the
+						// breach, without claiming an artifact that isn't available.
+						publish(idleBreach)
+					}
+					idleBreach, idlePublished = nil, false
+					clear()
+				}
+				if idleBreach == nil && idleWindows >= idlePressureWindows {
+					idleSample = next
+					idleBreach = newPressureBreach(cfg, profiles, next, activity, idleWindows, idleDrainPressure, idleCPUThreshold, idleAllocThreshold, idleIOThreshold)
+					if !capturing {
+						startCapture(idleDrainPressure, idleSample, idleBreach)
+					}
 				}
 				reason := anomalyTrigger(cfg, next, cpuWindows, allocWindows)
-				if reason == "" || (!lastCapture.IsZero() && cfg.Now().Sub(lastCapture) < cfg.Cooldown) {
-					continue
+				if reason != "" && !capturing && (lastCapture.IsZero() || cfg.Now().Sub(lastCapture) >= cfg.Cooldown) {
+					startCapture(reason, next, nil)
 				}
-				lastCapture = cfg.Now()
-				cpuWindows, allocWindows = 0, 0
-				r.workers.Add(1)
-				go func(trigger string, s Sample) {
-					defer r.workers.Done()
-					if err := cfg.Capture(ctx, root, client, trigger, s, cfg.Now); err != nil {
-						logf("warning: automatic pprof capture failed: %v", err)
-						return
-					}
-					logf("automatic pprof capture saved (%s, cpu %.0f%%, goroutines %d)", trigger, s.CPUPercent, s.Goroutines)
-					prune(filepath.Join(root, ".tillr", "loop", "profiles"), cfg.Retain)
-				}(reason, next)
 			}
 		}
 	}()
@@ -333,27 +427,46 @@ func sustainedWindow(breached bool, windows int) int {
 	return 0
 }
 
-func recordPressureBreach(root string, cfg RecorderConfig, sample Sample, windows int, logf func(string, ...any)) {
-	profiles := filepath.Join(root, ".tillr", "loop", "profiles")
-	breach := PressureBreach{
+type pressureStreak struct{ cpu, alloc, io int }
+
+func (p *pressureStreak) observe(s Sample, cpu, alloc, io float64) int {
+	p.cpu = sustainedWindow(s.CPUPercent >= cpu, p.cpu)
+	p.alloc = sustainedWindow(s.AllocMBPerSec >= alloc, p.alloc)
+	p.io = sustainedWindow(s.IORCharMBPerSec >= io, p.io)
+	return max(p.cpu, p.alloc, p.io)
+}
+
+func newPressureBreach(cfg RecorderConfig, profiles string, sample Sample, activity ActivitySnapshot, windows int, signal string, cpu, alloc, io float64) *PressureBreach {
+	breach := &PressureBreach{
 		Level: "warn", Event: "perf.pressure.breach", Timestamp: cfg.Now().UTC().Format(time.RFC3339),
-		ConsecutiveCaptures: windows, ProfileDirectory: profiles,
+		ConsecutiveCaptures: windows, ProfileDirectory: profiles, BugSignal: signal,
 		CPUPct: sample.CPUPercent, AllocMBPerSec: sample.AllocMBPerSec, IORCharMBPerSec: sample.IORCharMBPerSec,
-		CPUThreshold: cfg.PressureCPU, AllocThreshold: cfg.PressureAllocMB, IOThreshold: cfg.PressureIOMB,
+		CPUThreshold: cpu, AllocThreshold: alloc, IOThreshold: io,
 	}
-	raw, err := json.Marshal(breach)
+	if activity.OK {
+		breach.ActiveWorkers, breach.ActiveGates = &activity.Workers, &activity.Gates
+	}
+	return breach
+}
+
+func (b *PressureBreach) setProfile(c CaptureResult) {
+	b.ProfilePath, b.ProfileCapturedAt = c.Path, c.CapturedAt
+}
+
+func writePressureMarker(profiles string, breach *PressureBreach, logf func(string, ...any)) {
+	var err error
+	if breach == nil {
+		err = clearActivePressure(profiles)
+	} else {
+		var raw []byte
+		raw, err = json.Marshal(breach)
+		if err == nil {
+			err = writeActivePressure(profiles, raw)
+		}
+	}
 	if err != nil {
-		logf(`{"level":"warn","event":"perf.pressure.breach","error":%q}`, err)
-		return
+		logf("warning: could not update active pressure marker: %v", err)
 	}
-	if err := writeActivePressure(profiles, raw); err != nil {
-		logf(`{"level":"warn","event":"perf.pressure.breach","error":%q}`, err)
-	}
-	if cfg.OnPressure != nil {
-		cp := breach
-		cfg.OnPressure(&cp)
-	}
-	logf("%s", raw)
 }
 
 func clearActivePressure(profiles string) error {
@@ -475,15 +588,15 @@ func applyRecorderDefaultsForThresholds(cfg *RecorderConfig) {
 
 // capture writes one profile set into a staging directory and renames it to its final
 // name only after meta.json and metrics.json are written. A retained capture is complete.
-func capture(ctx context.Context, root string, client *http.Client, trigger string, s Sample, now func() time.Time) error {
+func capture(ctx context.Context, root string, client *http.Client, trigger string, s Sample, now func() time.Time) (CaptureResult, error) {
 	profiles := filepath.Join(root, ".tillr", "loop", "profiles")
 	if err := os.MkdirAll(profiles, 0o700); err != nil {
-		return err
+		return CaptureResult{}, err
 	}
 	stamp := now().UTC().Format("20060102T150405Z") + "-" + trigger
 	staging, err := os.MkdirTemp(profiles, stagingPrefix+stamp+"-")
 	if err != nil {
-		return err
+		return CaptureResult{}, err
 	}
 	committed := false
 	defer func() {
@@ -524,24 +637,25 @@ func capture(ctx context.Context, root string, client *http.Client, trigger stri
 		{"mutex.pprof", "mutex", ""},
 	} {
 		if err := fetch(profile.name, profile.path, profile.query); err != nil {
-			return err
+			return CaptureResult{}, err
 		}
 	}
 	meta := CaptureMeta{Sample: s, Trigger: trigger, Timestamp: now().UTC().Format(time.RFC3339)}
 	raw, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
-		return err
+		return CaptureResult{}, err
 	}
 	for _, name := range []string{"meta.json", "metrics.json"} {
 		if err := os.WriteFile(filepath.Join(staging, name), append(raw, '\n'), 0o600); err != nil {
-			return err
+			return CaptureResult{}, err
 		}
 	}
-	if err := os.Rename(staging, filepath.Join(profiles, stamp)); err != nil {
-		return err
+	path := filepath.Join(profiles, stamp)
+	if err := os.Rename(staging, path); err != nil {
+		return CaptureResult{}, err
 	}
 	committed = true
-	return nil
+	return CaptureResult{Path: path, CapturedAt: meta.Timestamp}, nil
 }
 
 func parseProcIO(r io.Reader, s *Sample) error {

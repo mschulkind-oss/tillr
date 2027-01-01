@@ -63,7 +63,7 @@ func stalledFixture(t *testing.T, twice bool) (refusalLoopFixture, *Loop, *stall
 
 func TestGateStallRetainsCandidateAndRetriesAfterFewerGatesAcrossRestart(t *testing.T) {
 	f, l, steps, c := stalledFixture(t, false)
-	l.gatesInFlight = 2 // Two siblings plus this candidate at its stall.
+	l.activity.gatesInFlight = 2 // Two siblings plus this candidate at its stall.
 	var result LoopResult
 	_, _, err := l.Verify(context.Background(), c, &result, nil)
 	if !errors.Is(err, errGateStallHeld) {
@@ -71,11 +71,11 @@ func TestGateStallRetainsCandidateAndRetriesAfterFewerGatesAcrossRestart(t *test
 	}
 	replacement := f.loop(t, steps, &itemContentStager{})
 	replacement.cfg.Lanes = l.cfg.Lanes
-	replacement.gatesInFlight = 3
+	replacement.activity.gatesInFlight = 3
 	if d := mustPlan(t, replacement)[0].decision; d.Action != ActionHold || d.Reason != ReasonGateStallRerun {
 		t.Fatalf("lost wait: %+v", d)
 	}
-	replacement.gatesInFlight = 2
+	replacement.activity.gatesInFlight = 2
 	if d := mustPlan(t, replacement)[0].decision; d.Action != ActionJudge {
 		t.Fatalf("did not reopen on first fewer-gate pass: %+v", d)
 	}

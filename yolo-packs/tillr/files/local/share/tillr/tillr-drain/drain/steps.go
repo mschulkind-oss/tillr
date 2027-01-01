@@ -482,6 +482,10 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	finishPrep()
 	started := time.Now().UnixMilli()
 	endSpawn := timeHandoffPhase(ctx, "spawn_worker_process")
+	var finishActivity func()
+	if loop, _ := ctx.Value(runStartAdmissionKey{}).(*Loop); loop != nil {
+		finishActivity = loop.trackPressureActivity(&loop.activity.workers)
+	}
 	err = s.startRunFaceContext(ctx, cmd, req)
 	endSpawn()
 	if !errors.Is(err, errRestartPending) {
@@ -501,6 +505,9 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 		exited := make(chan struct{})
 		go func() {
 			err := cmd.Wait()
+			if finishActivity != nil {
+				finishActivity()
+			}
 			close(exited)
 			finished <- err
 		}()
@@ -513,6 +520,9 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 			return run.Record{}, "", ctx.Err()
 		}
 	} else {
+		if finishActivity != nil {
+			finishActivity()
+		}
 		// No run face ever started. Remove the empty stream files we just opened so
 		// a replacement loop recognizes the claim as unlaunched rather than a
 		// vanished worker face.

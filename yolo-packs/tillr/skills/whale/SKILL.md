@@ -48,6 +48,8 @@ Keep healthy routine check-in telemetry in the consumer repository's `.tillr/sta
 
 Keep the watcher armed according to its mode, then spawn a fresh asynchronous alert-triage subagent with [`alert-playbook.md`](./alert-playbook.md), the alert payload, and applicable standing owner guidelines. Every wake is both incident triage and rule audit. Verify the report, fix real faults or noisy rules immediately, and reload the watcher after rule changes.
 
+When the drain flight recorder raises `idle_drain_pressure`, the daemon sustained high CPU, allocation, or read I/O with no active workers or gates. In a consumer repo, file one Flapboard ticket to project `tillr` with the `bug_signal`, metric rates, `active_workers`, `active_gates`, and `profile_path` (note if unavailable). In `tillr` itself, profile, fix, and verify the root cause directly.
+
 Settling an alert does not close a live outage. For red trunk, follow the [trunk verification procedure](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-manual.md#three-independent-decisions) and the [Operating rulings](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md). Route incoming Flapboard wakes to a bounded asynchronous worker so ticket triage stays responsive without starving recovery.
 
 ## Scope and routine filings

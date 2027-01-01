@@ -339,6 +339,7 @@ func (l *Loop) runReplayFlight(ctx context.Context, replay ReplayStep, candidate
 		}
 		l.baseReplayFlights[key] = flight
 		l.activeBaseReplays++
+		l.activity.generation.Add(1)
 		activeAtStart := l.activeBaseReplays
 		started := l.cfg.Now().UTC()
 		l.recordBaseReplayEvent(ctx, BaseReplayStartedKind, candidate, rev, BaseReplayStartedPayload{
@@ -385,6 +386,7 @@ func (l *Loop) runReplayFlight(ctx context.Context, replay ReplayStep, candidate
 				delete(l.baseReplayFlights, key)
 			}
 			l.activeBaseReplays--
+			l.activity.generation.Add(1)
 			if l.activeBaseReplays < 0 {
 				l.activeBaseReplays = 0
 			}

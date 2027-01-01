@@ -490,7 +490,9 @@ func (l *Loop) attemptGateRecovery(ctx context.Context, c Candidate, trigger str
 	if semErr != nil {
 		return GateOutcome{}, false, semErr
 	}
+	finish := l.trackPressureActivity(&l.activity.otherGates)
 	outcome, err := runner.GateWithBinary(ctx, c, candidateBin)
+	finish()
 	gatePermit.Release()
 	if err != nil {
 		if ctx.Err() != nil {

@@ -7,31 +7,33 @@ import (
 
 func TestDrainPerfPressureRuleAlertsAndClears(t *testing.T) {
 	rule := loadShippedRuleForTest(t, "drain-perf-pressure")
+	if rule.Delivery.Remediation != "escalate" || rule.Delivery.Receiver != "operator-session" {
+		t.Fatalf("unexpected pressure delivery: %+v", rule.Delivery)
+	}
 	t0 := time.Date(2026, 12, 31, 21, 0, 0, 0, time.UTC)
 	s, e, now := openRuleEvalStore(t, rule, t0)
-
-	// Fewer than 3 consecutive captures must not alert.
-	appendRuleTestEvent(t, s, "perf.pressure.breach", "drain", "flight-recorder", t0, map[string]any{
-		"consecutive_captures": 2,
-		"profile_directory":    "/workspace/.tillr/loop/profiles",
-		"cpu_pct":              200.0,
-		"alloc_mb_per_sec":     120.0,
-		"io_rchar_mb_per_sec":  10.0,
-	})
-	if notices := pendingAtRule(t, e, now, t0.Add(time.Minute)); len(notices) != 0 {
-		t.Fatalf("unexpected alert for 2 consecutive captures: %+v", notices)
-	}
-
-	// >= 3 consecutive captures must alert.
-	appendRuleTestEvent(t, s, "perf.pressure.breach", "drain", "flight-recorder", t0.Add(2*time.Minute), map[string]any{
-		"consecutive_captures": 3,
-		"profile_directory":    "/workspace/.tillr/loop/profiles",
-		"cpu_pct":              262.0,
-		"alloc_mb_per_sec":     151.6,
-		"io_rchar_mb_per_sec":  88.7,
-	})
-	if notices := pendingAtRule(t, e, now, t0.Add(3*time.Minute)); len(notices) != 1 {
-		t.Fatalf("want 1 alert after 3 consecutive captures, got %d: %+v", len(notices), notices)
+	for i, payload := range []map[string]any{
+		{"consecutive_captures": 3},
+		{"consecutive_captures": 3, "bug_signal": "", "active_workers": 1},
+		{"consecutive_captures": 2, "bug_signal": "idle_drain_pressure"},
+		{"consecutive_captures": 3, "bug_signal": "idle_drain_pressure"},
+	} {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		appendRuleTestEvent(t, s, "perf.pressure.breach", "drain", "flight-recorder", at, payload)
+		want := 0
+		if i == 3 {
+			want = 1
+		}
+		notices := pendingAtRule(t, e, now, at.Add(time.Second))
+		if len(notices) != want {
+			t.Fatalf("payload %+v: want %d alerts, got %+v", payload, want, notices)
+		}
+		if want == 1 {
+			escalation := notices[0].Bundle.Escalation
+			if escalation == nil || escalation.EscalatedTo != "operator-session" {
+				t.Fatalf("want an operator-session escalation, got %+v", escalation)
+			}
+		}
 	}
 
 	// perf.pressure.cleared must clear the alert.

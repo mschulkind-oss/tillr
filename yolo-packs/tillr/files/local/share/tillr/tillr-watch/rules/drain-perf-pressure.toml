@@ -1,6 +1,4 @@
-# Incident (TILLR-433): Flight-recorder perf.pressure.breach remained log-only
-# while tillr-drain spun at 260-400% CPU / 150 MB/s allocs. Alert when
-# perf.pressure.breach reaches >=3 consecutive captures and clear on recovery.
+# Sustained daemon pressure with no active workers or gates points to a drain bug.
 
 [[rule]]
 id = "drain-perf-pressure"
@@ -13,16 +11,17 @@ events = ["perf.pressure.breach", "perf.pressure.cleared"]
 [rule.when]
 group_by = "global"
 pattern = "predicate_match"
-match = 'event.kind == "perf.pressure.breach" and event.consecutive_captures >= 3'
+match = 'event.kind == "perf.pressure.breach" and event.bug_signal == "idle_drain_pressure" and event.consecutive_captures >= 3'
 clear_when = 'event.kind == "perf.pressure.cleared"'
 
 [rule.guidance]
-summary = "Drain flight recorder reported sustained performance pressure ({{event.consecutive_captures}} consecutive captures: CPU {{event.cpu_pct}}%, alloc {{event.alloc_mb_per_sec}} MB/s, IO {{event.io_rchar_mb_per_sec}} MB/s)."
+summary = "Drain bug signal {{event.bug_signal}}: CPU {{event.cpu_pct}}%, allocation {{event.alloc_mb_per_sec}} MB/s, read I/O {{event.io_rchar_mb_per_sec}} MB/s across {{event.consecutive_captures}} windows with {{event.active_workers}} active workers and {{event.active_gates}} active gates."
 check = [
-  "Run tillr drain report-perf --root . --json (or inspect {{event.profile_directory}} and .tillr/telemetry.db) to capture top CPU/alloc pprof tables and slow pass steps.",
+  "Inspect the profile at {{event.profile_path}} if available. Run tillr drain report-perf --root . --json for CPU and allocation profiles and slow pass steps.",
 ]
 do = [
-  "Run tillr drain report-perf --file-flapboard --project tillr to attach the pprof and telemetry.db breakdown and clear the pressure bottleneck.",
+  "In a consumer repo, file one Flapboard ticket to project tillr with the bug_signal, metric rates, active_workers, active_gates, and profile_path (note if unavailable).",
+  "In tillr itself, profile, fix, and verify the root cause directly.",
 ]
 
 [rule.delivery]
