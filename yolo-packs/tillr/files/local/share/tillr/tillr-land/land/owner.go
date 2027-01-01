@@ -116,6 +116,7 @@ type ownerPath struct {
 	FinalContent []byte // checked-out form, for Install
 	FinalExec    bool
 	FinalSymlink bool
+	FinalDir     bool
 	Install      bool // the path is rewritten
 	Remove       bool // the path is removed
 	OwnerContent bool
@@ -573,6 +574,15 @@ func (t *Trunk) planOwner(ref, runID, from, to string, record bool) (*OwnerPlan,
 			}
 		}
 		if c.old.Mode == "160000" || c.new.Mode == "160000" {
+			if c.old.absent() && c.new.Mode == "160000" && p.Disk.Kind == "" && p.IndexNow.absent() {
+				if !conflicts[c.path] {
+					p.IndexFinal = c.new
+					p.Install = true
+					p.FinalDir = true
+				}
+				plan.Paths = append(plan.Paths, p)
+				continue
+			}
 			conflicts[c.path] = true
 		}
 		diskIsDir := p.Disk.Kind == "dir"

@@ -264,7 +264,7 @@ owner's file. A staged edit and an unstaged edit on the same file stay staged an
 | a directory becomes a file | every file still under the directory after the landing's own deletions is the owner's content, whether modified, untracked, ignored or an editor side file: conflict naming the landed path and each file in the way. The lander never deletes a file it does not track |
 | a path that attributes convert (line endings, a clean or smudge filter) | compared in Git's stored form, so a clean checked-out file is never a false conflict; written in its checked-out form |
 | a touched path whose parent directory in the checkout is a symlink | conflict: the lander never writes through a symlink, and does not claim Git's own checkout handles it safely |
-| submodule entries | conflict |
+| submodule entries | adding a new submodule onto a clean path creates an empty directory and gitlink index entry; updating, removing, or colliding with an existing path is a conflict |
 | a merge, rebase, cherry-pick or revert in progress in the checkout | pause, the reason names the state |
 
 A predicted conflict is the only pause the owner's tree causes. The landing is refused as

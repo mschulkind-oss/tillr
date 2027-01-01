@@ -435,6 +435,8 @@ func (in *OwnerInstall) install() error {
 			rec.want = node{Kind: "file", Exec: p.FinalExec, Bytes: p.FinalContent}
 			if p.FinalSymlink {
 				rec.want = node{Kind: "symlink", Bytes: p.FinalContent}
+			} else if p.FinalDir {
+				rec.want = node{Kind: "dir"}
 			}
 		}
 		in.done = append(in.done, rec)
@@ -484,6 +486,22 @@ func (in *OwnerInstall) install() error {
 		}
 		if OwnerHooks.AfterParentCheck != nil {
 			OwnerHooks.AfterParentCheck(p.Path)
+		}
+		if p.FinalDir {
+			if err := unix.Mkdirat(dirfd, base, 0o777); err != nil {
+				if err == unix.EEXIST {
+					return ErrOwnerChanged
+				}
+				return Externalf("creating %s: %v", p.Path, err)
+			}
+			rec.swapped = true
+			if !in.root.sameDir(dirfd, p.Path) {
+				return ErrOwnerChanged
+			}
+			if OwnerHooks.AfterReplace != nil {
+				OwnerHooks.AfterReplace(p.Path)
+			}
+			continue
 		}
 		res, err := swap(dirfd, p.Path, base, rec.want, rec.existed)
 		if err != nil {
@@ -764,6 +782,13 @@ func (in *OwnerInstall) undoOne(rec *installed, rep *undoReport) {
 			msg += fmt.Sprintf("; the owner's original is kept at %s beside it", rec.tmp)
 		}
 		rep.failures = append(rep.failures, msg)
+	}
+	if rec.want.Kind == "dir" {
+		if err := unix.Unlinkat(rec.dirfd, rec.base, unix.AT_REMOVEDIR); err != nil &&
+			err != unix.ENOENT && err != unix.ENOTEMPTY && err != unix.EEXIST {
+			fail("%s could not be removed to undo the install (%v)", rec.path, err)
+		}
+		return
 	}
 	if OwnerHooks.BeforeUndoRead != nil {
 		OwnerHooks.BeforeUndoRead(rec.path)
