@@ -92,14 +92,6 @@ func TestClosedLoopSnapshot(t *testing.T) {
 	if !strings.Contains(strings.Join(first.Omissions, "\n"), "run-a: log artifact unavailable") || !strings.Contains(strings.Join(first.Omissions, "\n"), "unprojected: run metadata unavailable") {
 		t.Fatalf("omissions = %v", first.Omissions)
 	}
-	db, err := openClosedLoopSnapshotDB(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`UPDATE items SET task='changed'`); err == nil || !strings.Contains(err.Error(), "readonly") {
-		t.Fatalf("snapshot connection allowed writes: %v", err)
-	}
 	writer, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -151,4 +143,67 @@ func TestClosedLoopSnapshotReadsLiveWAL(t *testing.T) {
 	if after, err := os.ReadFile(walPath); err != nil || !bytes.Equal(wal, after) {
 		t.Fatalf("capture changed WAL: %v", err)
 	}
+}
+
+func TestClosedLoopSnapshotReadsClosedWAL(t *testing.T) {
+	root, path := snapshotFixture(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; UPDATE items SET task='checkpointed brief'`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertNoSidecars := func() {
+		t.Helper()
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, err := os.Stat(path + suffix); !os.IsNotExist(err) {
+				t.Fatalf("expected no %s sidecar: %v", suffix, err)
+			}
+		}
+	}
+	assertNoSidecars()
+	snapshot := captureSnapshot(t, root)
+	assertNoSidecars()
+	if snapshot.Brief != "checkpointed brief" {
+		t.Fatalf("brief = %q", snapshot.Brief)
+	}
+}
+
+func TestClosedLoopSnapshotCapturesCallOfferedSHAs(t *testing.T) {
+	root, path := snapshotFixture(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO events VALUES (8,12,'call.offered','call','call-a',NULL,
+		'{"item_id":"item-a","run_id":"run-a","base":"offer-base","commit":"offer-commit"}');`); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := captureSnapshot(t, root)
+	if len(snapshot.Attempts) != 2 || snapshot.Attempts[0].RunID != "run-a" || snapshot.Attempts[0].BaseSHA != "offer-base" || snapshot.Attempts[0].CandidateSHA != "offer-commit" {
+		t.Fatalf("attempts = %+v", snapshot.Attempts)
+	}
+}
+
+func captureSnapshot(t *testing.T, root string) closedLoopSnapshot {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "bundle")
+	if err := CaptureClosedLoopSnapshot(t.Context(), root, "item-a", out); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "snapshot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot closedLoopSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
 }

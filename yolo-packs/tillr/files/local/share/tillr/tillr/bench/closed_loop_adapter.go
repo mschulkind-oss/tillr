@@ -800,6 +800,24 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 		}
 		return archiveClosedLoopProof(pctx, dir, proofCmd, in.GoTestJSON, archive)
 	}
+	worktree := func(f func(string) error) error {
+		tmp, err := os.MkdirTemp("", "closed-loop-child-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		dir := filepath.Join(tmp, "worktree")
+		defer func() {
+			cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer stop()
+			// An interrupted add can leave this registration locked while initializing.
+			_, _ = git(cleanup, where, nil, nil, "worktree", "remove", "--force", "--force", dir)
+		}()
+		if _, err := git(ctx, where, nil, nil, "worktree", "add", "--detach", "--quiet", dir, head); err != nil {
+			return err
+		}
+		return f(dir)
+	}
 	attempt := func(role, dir, task string) ([]byte, bool, error) {
 		if n >= in.Limits.MaxAttempts {
 			return nil, false, nil
@@ -822,7 +840,16 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 			out.InvalidOutput = true
 			return nil, true, nil
 		}
-		out.Proof, err = proof(dir, step)
+		err = worktree(func(clean string) error {
+			if len(patch) > 0 {
+				if _, err := git(ctx, clean, nil, patch, "apply", "-"); err != nil {
+					return err
+				}
+			}
+			var err error
+			out.Proof, err = proof(clean, step)
+			return err
+		})
 		if err != nil {
 			return nil, true, err
 		}
@@ -831,23 +858,6 @@ func (a ClosedLoopAdapter) run(parent context.Context, in ClosedLoopRunInput) (C
 		}
 		out.Converged = out.Proof == "pass" && action.Action == "done" && !out.SeatTimeout
 		return patch, true, nil
-	}
-	worktree := func(f func(string) error) error {
-		tmp, err := os.MkdirTemp("", "closed-loop-child-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(tmp)
-		dir := filepath.Join(tmp, "worktree")
-		if _, err := git(ctx, where, nil, nil, "worktree", "add", "--detach", "--quiet", dir, head); err != nil {
-			return err
-		}
-		defer func() {
-			cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-			defer stop()
-			_, _ = git(cleanup, where, nil, nil, "worktree", "remove", "--force", dir)
-		}()
-		return f(dir)
 	}
 	plan := func(action seatAction) string {
 		if action.Action != "done" && action.Action != "split" {

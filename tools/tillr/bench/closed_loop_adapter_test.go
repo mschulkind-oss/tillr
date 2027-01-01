@@ -455,6 +455,37 @@ END
 	}
 }
 
+func TestClosedLoopRunnerProofRejectsBuilderOnlyIgnoredFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("builder-only\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", ".gitignore"}, {"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base"}} {
+		if _, err := git(t.Context(), dir, nil, nil, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := ClosedLoopAdapter{Pi: testPi(t, `cat >/dev/null
+ echo ready > value
+ touch builder-only
+ cat > "$session/run.jsonl" <<'END'
+`+piUsage+`
+{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"action\":\"done\",\"summary\":\"Edited sentinel\"}"}]}}
+END
+`), ProofCmd: []string{"sh", "-ec", `test "$(cat value)" = ready; echo patch-present; test -f builder-only`}, archiveDir: t.TempDir()}
+	in := ClosedLoopRunInput{RunID: "run-1", Root: ReplayRoot{Worktree: dir}, Model: "test/model", Limits: ClosedLoopLimits{TimeoutMS: 10000, MaxAttempts: 1, MaxTokens: 200}, Task: ClosedLoopTask{Fence: "value"}, Switch: "rung-ladder"}
+	obs, err := a.run(t.Context(), in)
+	if err != nil || obs.Converged || obs.Proof != "fail" || obs.InvalidOutput || obs.SeatTimeout {
+		t.Fatalf("builder-only file must not confer proof: %+v, %v", obs, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "builder-only")); err != nil {
+		t.Fatalf("builder did not create the ignored file: %v", err)
+	}
+	step := filepath.Join(a.archiveDir, in.RunID, "01-build")
+	assertClosedLoopArtifact(t, step, "diff.patch", "+ready")
+	assertClosedLoopArtifact(t, step, "proof-stdout.log", "patch-present")
+}
+
 func TestClosedLoopProofCountedReference(t *testing.T) {
 	for _, tc := range []struct{ name, events, want string }{
 		{"named pass", `{"Action":"pass","Test":"TestProof"}`, "pass"},

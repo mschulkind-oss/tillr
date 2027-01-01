@@ -256,7 +256,8 @@ attempt state from it, not from an old store or from a completed run. For a
 split or spike, execute the resulting child work in the replay and emit
 `observation.children` entries with `id`, `kind` (`split` or `spike`), `proof`,
 and `evidence`. A converged forced-split or spike observation requires a
-passing child of the corresponding kind. Keep structured failure and timeout
+passing `split` implementation child. The `spike` child records baseline
+proof only and cannot establish convergence. Keep structured failure and timeout
 evidence when available. Unknown attempts, timing or spend must not be filled
 with old measurements. Record surveys and import only actual human judgments
 as described above.

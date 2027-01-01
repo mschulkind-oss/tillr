@@ -3,18 +3,16 @@ package bench
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 type closedLoopSnapshot struct {
@@ -60,11 +58,6 @@ type snapshotArtifactRef struct {
 	Ref  string `json:"ref"`
 }
 
-func openClosedLoopSnapshotDB(path string) (*sql.DB, error) {
-	uri := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(path), RawQuery: "mode=ro&readonly_shm=1&_pragma=busy_timeout(5000)"}
-	return sql.Open("sqlite", uri.String())
-}
-
 // CaptureClosedLoopSnapshot records the committed store slice in a new directory.
 // The digest identifies serialized inputs, not capture time or local artifact availability.
 func CaptureClosedLoopSnapshot(ctx context.Context, root, itemID, out string) error {
@@ -75,21 +68,12 @@ func CaptureClosedLoopSnapshot(ctx context.Context, root, itemID, out string) er
 	if err != nil {
 		return err
 	}
-	db, err := openClosedLoopSnapshotDB(filepath.Join(root, ".tillr", "state.db"))
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return fmt.Errorf("open state database: %w", err)
-	}
-	defer tx.Rollback()
 	s := closedLoopSnapshot{CapturedAt: time.Now().UTC(), Omissions: []string{}, closedLoopSnapshotInput: closedLoopSnapshotInput{SchemaVersion: 1}}
-	if err := s.readStore(ctx, tx, itemID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := store.ReadWithoutCreating(ctx, filepath.Join(root, ".tillr", "state.db"), func(db *store.Store) error {
+		return db.ReadTx(ctx, func(r *store.Reader) error {
+			return s.readStore(r, itemID)
+		})
+	}); err != nil {
 		return err
 	}
 	rawHead, err := git(ctx, root, nil, nil, "rev-parse", "HEAD")
@@ -136,8 +120,8 @@ func CaptureClosedLoopSnapshot(ctx context.Context, root, itemID, out string) er
 	return nil
 }
 
-func (s *closedLoopSnapshot) readStore(ctx context.Context, tx *sql.Tx, itemID string) error {
-	items, err := snapshotRows(ctx, tx, `SELECT * FROM items WHERE item_id = ?`, itemID)
+func (s *closedLoopSnapshot) readStore(r *store.Reader, itemID string) error {
+	items, err := snapshotRows(r, `SELECT * FROM items WHERE item_id = ?`, itemID)
 	if err != nil {
 		return err
 	}
@@ -146,24 +130,24 @@ func (s *closedLoopSnapshot) readStore(ctx context.Context, tx *sql.Tx, itemID s
 	}
 	s.Item = items[0]
 	s.Brief, _ = s.Item["task"].(string)
-	s.Criteria, err = snapshotRows(ctx, tx, `SELECT * FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`, itemID)
+	s.Criteria, err = snapshotRows(r, `SELECT * FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`, itemID)
 	if err != nil {
 		return err
 	}
 	var hasAmendments bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_amendments')`).Scan(&hasAmendments); err != nil {
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_amendments')`).Scan(&hasAmendments); err != nil {
 		return err
 	}
 	s.Amendments = []map[string]any{}
 	if hasAmendments {
-		s.Amendments, err = snapshotRows(ctx, tx, `SELECT * FROM request_amendments WHERE item_id = ? ORDER BY seq`, itemID)
+		s.Amendments, err = snapshotRows(r, `SELECT * FROM request_amendments WHERE item_id = ? ORDER BY seq`, itemID)
 		if err != nil {
 			return err
 		}
 	} else {
 		s.Omissions = append(s.Omissions, "amendment history unavailable: request_amendments table absent")
 	}
-	s.Events, err = snapshotEvents(ctx, tx, itemID)
+	s.Events, err = snapshotEvents(r, itemID)
 	if err != nil {
 		return err
 	}
@@ -173,15 +157,15 @@ func (s *closedLoopSnapshot) readStore(ctx context.Context, tx *sql.Tx, itemID s
 	if !hasItemEvent {
 		s.Omissions = append(s.Omissions, "item event history unavailable")
 	}
-	runs, err := snapshotRows(ctx, tx, `SELECT run_id, state, started_at, artifact_refs FROM runs WHERE item_id = ? ORDER BY started_at, run_id`, itemID)
+	runs, err := snapshotRows(r, `SELECT run_id, state, started_at, artifact_refs FROM runs WHERE item_id = ? ORDER BY started_at, run_id`, itemID)
 	if err != nil {
 		return err
 	}
 	return s.recordAttempts(runs)
 }
 
-func snapshotRows(ctx context.Context, tx *sql.Tx, query, itemID string) ([]map[string]any, error) {
-	rows, err := tx.QueryContext(ctx, query, itemID)
+func snapshotRows(r *store.Reader, query, itemID string) ([]map[string]any, error) {
+	rows, err := r.Query(query, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -208,10 +192,10 @@ func snapshotRows(ctx context.Context, tx *sql.Tx, query, itemID string) ([]map[
 	return result, rows.Err()
 }
 
-func snapshotEvents(ctx context.Context, tx *sql.Tx, itemID string) ([]closedLoopSnapshotEvent, error) {
+func snapshotEvents(r *store.Reader, itemID string) ([]closedLoopSnapshotEvent, error) {
 	// Follow both the run projection and explicit event links (which can predate or
 	// outlive the projection). Decisions use the item-scoped decision envelope.
-	rows, err := tx.QueryContext(ctx, `WITH linked_runs(id) AS (
+	rows, err := r.Query(`WITH linked_runs(id) AS (
   SELECT run_id FROM runs WHERE item_id = ?1
   UNION SELECT object_id FROM events WHERE object_type='run' AND (json_extract(payload,'$.item_id') = ?1 OR json_extract(payload,'$.decision.item_id') = ?1)
   UNION SELECT json_extract(payload,'$.run_id') FROM events WHERE json_extract(payload,'$.item_id') = ?1
@@ -284,6 +268,21 @@ func (s *closedLoopSnapshot) recordAttempts(runs []map[string]any) error {
 		candidate := evidence.CandidateSHA
 		if candidate == "" {
 			candidate = evidence.HeadSHA
+		}
+		if event.Kind == "call.offered" {
+			var offer struct {
+				Base   string `json:"base"`
+				Commit string `json:"commit"`
+			}
+			if err := json.Unmarshal(event.Payload, &offer); err != nil {
+				return fmt.Errorf("event %d: %w", event.Seq, err)
+			}
+			if evidence.BaseSHA == "" {
+				evidence.BaseSHA = offer.Base
+			}
+			if candidate == "" {
+				candidate = offer.Commit
+			}
 		}
 		if evidence.BaseSHA != "" || candidate != "" {
 			if a.BaseSHA == "" || a.CandidateSHA == "" || evidence.BaseSHA != "" && candidate != "" {

@@ -284,7 +284,7 @@ func TestClosedLoopSnapshotCommand(t *testing.T) {
 	}{
 		{[]string{"--help"}, 0, "-root"},
 		{[]string{"--item", "item-a"}, 2, "requires --item and --out"},
-		{[]string{"--item", "item-a", "--out", "bundle", "--root", t.TempDir()}, 1, "open state database"},
+		{[]string{"--item", "item-a", "--out", "bundle", "--root", t.TempDir()}, 1, filepath.Join(".tillr", "state.db") + ": no such file or directory"},
 	} {
 		code, out, errs := runCLI(append([]string{"closed-loop", "snapshot"}, tc.args...)...)
 		if code != tc.code || !strings.Contains(out+errs, tc.contains) {
