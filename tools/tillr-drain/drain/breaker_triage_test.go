@@ -71,7 +71,7 @@ func TestBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T) {
 	})
 }
 
-func testBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T, finding run.MechanicFinding) {
+func testBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T, finding run.MechanicFinding) (refusalLoopFixture, *Loop) {
 	t.Helper()
 	finding.Problem = "validation missing"
 	finding.Paths = []string{"tools/item-a/result.txt"}
@@ -198,7 +198,7 @@ func testBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T, finding run
 	}); err != nil {
 		t.Fatal(err)
 	}
-
+	return f, l
 }
 
 type breakerRetrySteps struct {
@@ -476,6 +476,152 @@ func TestBreakerRetryAuthorizationRejectsStaleEvidenceAndSurvivesStageFailure(t 
 					if faults[d.ItemID].Reason != ReasonCandidateLost {
 						t.Fatalf("faults = %+v, want candidate-lost", faults)
 					}
+				}
+				return nil
+			})
+		})
+	}
+}
+
+func TestReopenProbeBreakerRetrySuccessorDoesNotSpendAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		legacy    bool
+		unrelated bool
+	}{
+		{name: "advance"},
+		{name: "persisted-legacy-successor", legacy: true},
+		{name: "persisted-legacy-successor-unrelated-spend", legacy: true, unrelated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := testBreakerRetryWithBriefStartsFreshWorkerSession(t, run.MechanicFinding{Check: RefusalVerifyNotDone})
+			prior := pendingForTest(t, f, "item-a")
+			if prior.Decision.BreakerRetryRunID == "" || prior.Decision.NodeIndex != 0 {
+				t.Fatalf("expected the first node to have spent its authorization: %+v", prior.Decision)
+			}
+			// Settle the finished retry, but keep the review on a closed backend
+			// until its Ready snapshot has been verified (or rewritten as legacy).
+			at := l.cfg.Now()
+			l.cfg.NoNotify = true
+			l.cfg.Policy.Seats["review"] = reopenReviewBackend
+			l.cfg.Policy.Backends[reopenReviewBackend] = Backend{Adapter: fixtureAdapterPath(t)}
+			closeReviewBackend(t, f, l, "item-a")
+			l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+				ch := make(chan time.Time, 1)
+				ch <- at.Add(l.fallbackReplanInterval())
+				return ch, func() {}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+			defer cancel()
+			var result LoopResult
+			if stop, err := l.passMode(ctx, &result); err != nil || stop != "" {
+				t.Fatalf("settle retry: stop=%q err=%v", stop, err)
+			}
+			if c, ok := l.waitCompletion(hangGuard); !ok {
+				t.Fatal("retry examination did not finish")
+			} else if stop, err := l.takeCompletion(c, &result); err != nil || stop != "" {
+				t.Fatalf("retry examination: stop=%q err=%v", stop, err)
+			}
+			next := *pendingForTest(t, f, "item-a")
+			if next.Decision.NodeIndex != 1 || !next.Ready {
+				t.Fatalf("expected a ready review after retry settlement: %+v", next)
+			}
+			if tc.legacy {
+				next.Decision.BreakerRetryRunID = prior.Decision.BreakerRetryRunID
+				next.Decision.BreakerBinding = prior.Decision.BreakerBinding
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					if tc.unrelated {
+						// Bind the legacy snapshot to an authorization spent by n3,
+						// not by its persisted parent (the work node).
+						d := &next.Decision
+						const unrelatedRunID = "unrelated-run"
+						if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome)
+							VALUES(?,?,'n3',?,'passed')`, d.ItemID, d.Attempt, unrelatedRunID); err != nil {
+							return err
+						}
+						triages, _, err := internalplanner.ReadBreakerLedger(tx.Reader())
+						if err != nil {
+							return err
+						}
+						triage := triages[d.ItemID]
+						triage.RunID = "unrelated-mechanic"
+						d.BreakerRetryRunID = triage.RunID
+						if err := appendEffectOn(tx, internalplanner.BreakerTriageKind, "item", d.ItemID, triage, at); err != nil {
+							return err
+						}
+						spend := internalplanner.BreakerRetrySpent{MechanicRunID: triage.RunID, RetryRunID: unrelatedRunID}
+						if err := appendEffectOn(tx, internalplanner.BreakerRetrySpentKind, "item", d.ItemID, spend, at); err != nil {
+							return err
+						}
+					}
+					return appendEffect(tx, nodeAdvancedKind, next.Decision.RunRequest.RunID, next, at)
+				})
+			} else if next.Decision.BreakerRetryRunID != "" || next.Decision.BreakerBinding != nil {
+				t.Fatal("advanceNode copied the first node's spent breaker authorization to its successor")
+			}
+			if tc.unrelated {
+				d := pendingForTest(t, f, next.Decision.ItemID).Decision
+				fixtureRead(t, f, func(r *store.Reader) error {
+					if err := clearInheritedBreakerRetry(r, &d); err != nil {
+						return err
+					}
+					reason, err := internalplanner.CheckBreakerRetry(r, d.ItemID, d.BreakerRetryRunID, d.BreakerBinding)
+					if err == nil && reason != "mechanic retry already spent" {
+						t.Fatalf("expected the normal breaker check to deny the spent authorization, got %q", reason)
+					}
+					return err
+				})
+				staged, err := l.stageDispatches(ctx, []Decision{next.Decision}, next.BaseSHA, &result)
+				if err != nil || len(staged) != 0 {
+					t.Fatalf("staging an unrelated spend: got %d staged decisions and error %v, want no dispatch", len(staged), err)
+				}
+				return
+			}
+			if err := ProbeBackend(ctx, f.storePath, f.root, reopenReviewBackend, []string{"/bin/true"}); err != nil {
+				t.Fatal(err)
+			}
+			// The original worker fixture asserts a trunk-based candidate. The
+			// retried review instead examines the mechanic-bound checkout.
+			steps := &selectiveReleaseSteps{recordingSteps: &recordingSteps{}, started: make(chan string, 1), store: f.storePath}
+			l.cfg.Steps = steps
+			if stop, err := l.passMode(ctx, &result); err != nil || stop != "" {
+				t.Fatalf("dispatch review: stop=%q err=%v", stop, err)
+			}
+			drainOwned(t, l, &result)
+			reviewID := next.Decision.RunRequest.RunID
+			select {
+			case id := <-steps.started:
+				if id != reviewID || result.Dispatched != 1 {
+					t.Fatalf("review dispatch: run=%s dispatched=%d, want %s and one probe", id, result.Dispatched, reviewID)
+				}
+			default:
+				t.Fatal("review did not launch through the reopened backend")
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				events, err := r.EventsOfKind(0, internalplanner.BreakerRetrySpentKind)
+				if err != nil {
+					return err
+				}
+				if len(events) != 1 {
+					t.Errorf("mechanic authorization spent %d times, want once", len(events))
+				}
+				var backend string
+				if err := r.QueryRow(`SELECT backend FROM runs WHERE run_id=?`, reviewID).Scan(&backend); err != nil {
+					return err
+				}
+				if backend != reopenReviewBackend {
+					t.Errorf("review launched on %q, want reopened backend %q", backend, reopenReviewBackend)
+				}
+				var advances int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, nodeAdvancedKind, reviewID).Scan(&advances); err != nil {
+					return err
+				}
+				wantAdvances := 1
+				if tc.legacy {
+					wantAdvances++ // the fixture appended the legacy snapshot
+				}
+				if advances != wantAdvances {
+					t.Errorf("review advance replayed: got %d events, want %d", advances, wantAdvances)
 				}
 				return nil
 			})

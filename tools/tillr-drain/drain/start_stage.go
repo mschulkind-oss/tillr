@@ -121,6 +121,16 @@ func (l *Loop) isStageCoordinatorActive() bool {
 	return l.stageLaunch.Stage.Active
 }
 
+func (l *Loop) queueStageHandoff(runID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.stageLaunch.Stage.Active {
+		return false
+	}
+	l.scale.probeToStage.enqueue(runID)
+	return true
+}
+
 // startStageCoordinator runs Step 1 (worktree staging) outside the scheduling
 // pass, woken by run.assigned / resync relay notifications and reconciled on
 // StorePollInterval (15s default) when notifications are absent or disabled.
@@ -138,6 +148,7 @@ func (l *Loop) startStageCoordinator(ctx context.Context, result *LoopResult) fu
 		defer func() {
 			l.mu.Lock()
 			l.stageLaunch.Stage.Active = false
+			l.scale.probeToStage = nil
 			l.mu.Unlock()
 		}()
 		l.runStageCoordinator(coordCtx, result)
@@ -180,10 +191,11 @@ func (l *Loop) scanAndStage(ctx context.Context, result *LoopResult) {
 		}
 		l.mu.Lock()
 		genBefore := l.stageLaunch.StageGen
+		handoffs := maps.Clone(l.scale.probeToStage)
 		l.mu.Unlock()
 
 		candidates, err := l.findStageableRuns(ctx)
-		if err != nil || len(candidates) == 0 {
+		if err != nil {
 			return
 		}
 		l.mu.Lock()
@@ -209,6 +221,7 @@ func (l *Loop) scanAndStage(ctx context.Context, result *LoopResult) {
 			l.stageLaunch.StageWG.Add(1)
 			go l.runCoordinatedStage(ctx, c.itemID, c.runID, c.work, result)
 		}
+		l.scale.probeToStage.scanned(handoffs)
 		l.mu.Unlock()
 		return
 	}
@@ -316,6 +329,11 @@ func (l *Loop) runCoordinatedStage(ctx context.Context, itemID, runID string, wo
 		l.cancelDecisionProbes(work.Decision)
 		return
 	}
+	l.mu.Lock()
+	if l.stageLaunch.Launch.Active && !l.stageLaunch.Launch.Runs[runID] && !l.decisionAlreadyLaunched(*ready) {
+		l.scale.probeToLaunch.enqueue(runID)
+	}
+	l.mu.Unlock()
 	l.signalLaunchWake()
 }
 

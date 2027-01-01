@@ -55,6 +55,7 @@ func (l *Loop) startLaunchCoordinator(ctx context.Context, result *LoopResult) f
 		defer func() {
 			l.mu.Lock()
 			l.stageLaunch.Launch.Active = false
+			l.scale.probeToLaunch = nil
 			l.mu.Unlock()
 		}()
 		l.runLaunchCoordinator(coordCtx, result)
@@ -97,8 +98,11 @@ func (l *Loop) scanAndLaunch(ctx context.Context, result *LoopResult) {
 	if held, err := l.runDispatchHeld(ctx); held || err != nil {
 		return
 	}
+	l.mu.Lock()
+	handoffs := maps.Clone(l.scale.probeToLaunch)
+	l.mu.Unlock()
 	candidates, err := l.findLaunchableRuns(ctx)
-	if err != nil || len(candidates) == 0 {
+	if err != nil {
 		return
 	}
 	for _, c := range candidates {
@@ -119,6 +123,9 @@ func (l *Loop) scanAndLaunch(ctx context.Context, result *LoopResult) {
 
 		go l.runCoordinatedLaunch(ctx, c.itemID, c.runID, c.work, result)
 	}
+	l.mu.Lock()
+	l.scale.probeToLaunch.scanned(handoffs)
+	l.mu.Unlock()
 }
 
 func (l *Loop) findLaunchableRuns(ctx context.Context) ([]launchableRun, error) {

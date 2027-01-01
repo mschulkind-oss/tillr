@@ -3050,6 +3050,11 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			var retryDenied string
 			if err := l.readStore(ctx, func(r *store.Reader) error {
 				if decision.BreakerRetryRunID != "" {
+					if err := clearInheritedBreakerRetry(r, &decision); err != nil {
+						return err
+					}
+				}
+				if decision.BreakerRetryRunID != "" {
 					var err error
 					retryDenied, err = internalplanner.CheckBreakerRetry(r, decision.ItemID, decision.BreakerRetryRunID, decision.BreakerBinding)
 					if err != nil || retryDenied != "" {

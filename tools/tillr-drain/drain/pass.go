@@ -5586,8 +5586,9 @@ func (l *Loop) applyReadyPlanBounded(ctx context.Context, p plannedApplication, 
 			base = work.BaseSHA
 			d = work.Decision
 		}
+		coordinated := l.queueStageHandoff(d.RunRequest.RunID)
 		l.reserveDecisionProbes(d)
-		if l.isStageCoordinatorActive() {
+		if coordinated {
 			l.signalStageWake()
 			return false, false, nil
 		}

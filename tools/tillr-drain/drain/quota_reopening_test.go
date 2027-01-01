@@ -836,3 +836,183 @@ func TestReopenRampReconcilesPhantomAndDeadProbesOnPass(t *testing.T) {
 		t.Fatalf("expected reopen gate lifted after terminal clean probe, got %v", snap)
 	}
 }
+
+const reopenReviewBackend = "claude-low"
+
+func reopenedReviewFixture(t *testing.T, ids ...string) (refusalLoopFixture, *Loop, *selectiveReleaseSteps) {
+	t.Helper()
+	f, l := passFixture(t, ids...)
+	l.cfg.NoNotify = true
+	l.cfg.ExitWhenDrained = false
+	l.cfg.Policy.Seats = map[string]string{"review": reopenReviewBackend}
+	l.cfg.Policy.Backends[reopenReviewBackend] = Backend{Adapter: "/bin/true"}
+	at := l.cfg.Now()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, d := range f.decisions()[:2] {
+			d.Workflow = &Workflow{Stages: []WorkflowStage{
+				{ID: "build", Kind: "agent", Seat: "build", Access: "write"},
+				{ID: "review", Kind: "agent", Seat: "review", Access: "read_only"},
+			}}
+			d.Attempt, d.NodeIndex, d.Seat = 1, 1, "review"
+			d.Reason, d.NodeBaseSHA = "workflow-next-node", base
+			d.RunRequest.RunID = "run-" + d.ItemID + "-a1-n2"
+			d.RunRequest.Node, d.RunRequest.NodeID = "review", "review"
+			d.RunRequest.Seat, d.RunRequest.Backend = "review", reopenReviewBackend
+			if err := appendEffect(tx, nodeAdvancedKind, d.RunRequest.RunID, pendingWork{
+				Decision: d, BaseSHA: base, Ready: true, LaneReleased: true,
+				ParentRunID: "run-" + d.ItemID + "-a1-n1",
+			}, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	closeReviewBackend(t, f, l, ids[0])
+	ctx := context.Background()
+	if err := ProbeBackend(ctx, f.storePath, f.root, reopenReviewBackend, []string{"/bin/true"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = mustPlan(t, l)
+	if slots, ok := l.scale.reopenRamp.Snapshot()[reopenReviewBackend]; !ok || slots != 1 {
+		t.Fatalf("reopened review backend has %d probe slots (gated=%v), want 1", slots, ok)
+	}
+	steps := &selectiveReleaseSteps{recordingSteps: &recordingSteps{}, started: make(chan string, len(ids)),
+		releaseByItem: make(map[string]chan struct{}), store: f.storePath}
+	l.cfg.Steps = steps
+	return f, l, steps
+}
+
+func closeReviewBackend(t *testing.T, f refusalLoopFixture, l *Loop, itemID string) {
+	t.Helper()
+	at := l.cfg.Now()
+	ctx := context.Background()
+	report := filepath.Join(f.root, "quota.report")
+	writeForkFile(t, report, fmt.Sprintf("# run report\nrate limit kind: weekly\nfraction: 1\nstatus: rejected\nreset: %d\n---\n", at.Add(time.Hour).Unix()))
+	rec := run.Record{RunID: "refused-review", ItemID: itemID, LaneID: "lane-1", Backend: reopenReviewBackend,
+		State: run.StateExited, ExitCode: code(1), StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: report}}}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	if err := l.recordBackendWindow(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	_ = mustPlan(t, l)
+}
+
+func TestReopenProbePendingReviewRequiresMatchingCoordinatorOwner(t *testing.T) {
+	for _, phase := range []string{"needs-stage", "staged"} {
+		for _, owner := range []string{"unrelated", "run", "parallel-primary"} {
+			t.Run(phase+"/"+owner, func(t *testing.T) {
+				f, l, steps := reopenedReviewFixture(t, "item-a", "item-b", "old-probe")
+				at := l.cfg.Now()
+				d := f.decisions()[2]
+				d.RunRequest.Backend = reopenReviewBackend
+				primaryID := d.RunRequest.RunID
+				probeID := primaryID
+				if owner == "parallel-primary" {
+					sibling := d
+					req := *d.RunRequest
+					req.RunID += "-sibling"
+					sibling.RunRequest = &req
+					d.Parallel = []Decision{sibling}
+					probeID = req.RunID
+				}
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					return appendEffect(tx, nodeAdvancedKind, primaryID, pendingWork{Decision: d,
+						NeedsStage: phase == "needs-stage", Staged: phase == "staged"}, at)
+				})
+				l.scale.reopenRamp.ReserveProbe(reopenReviewBackend, probeID)
+				coord := &l.stageLaunch.Stage
+				if phase == "staged" {
+					coord = &l.stageLaunch.Launch
+				}
+				coord.Active = true
+				coord.Runs = map[string]bool{"unrelated-run": true}
+				if owner != "unrelated" {
+					coord.Runs[primaryID] = true
+				}
+				plans := mustPlan(t, l)
+				reviews := 0
+				for _, p := range plans {
+					if p.decision.ItemID != "item-a" && p.decision.ItemID != "item-b" {
+						continue
+					}
+					reviews++
+					if owner != "unrelated" && (p.decision.Action != ActionHold || p.decision.DeferredBy != "reopen-probe:"+reopenReviewBackend) {
+						t.Fatalf("matching owner lost probe: %+v", p.decision)
+					}
+				}
+				if reviews != 2 {
+					t.Fatalf("planned %d pending reviews, want two", reviews)
+				}
+				if owner != "unrelated" {
+					return
+				}
+				if slots := l.scale.reopenRamp.Snapshot()[reopenReviewBackend]; slots != 1 {
+					t.Fatalf("unrelated %s coordinator pinned the probe (slots=%d)", phase, slots)
+				}
+				// Let the inline dispatcher stage the real reviews; the unrelated
+				// coordinator above served only as the reconciliation stimulus.
+				coord.Active, coord.Runs = false, nil
+				exerciseReopenReviewPasses(t, f, l, steps, 1)
+			})
+		}
+	}
+}
+
+func TestReopenProbeReservationSurvivesCoordinatorHandoffs(t *testing.T) {
+	f, l, steps := reopenedReviewFixture(t, "item-a", "item-b")
+	l.mu.Lock()
+	l.stageLaunch.Stage.Active = true
+	l.stageLaunch.Launch.Active = true
+	l.mu.Unlock()
+	// Run the coordinator scans explicitly to hold each handoff open.
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+	defer func() {
+		cancel()
+		l.stageLaunch.StageWG.Wait()
+		l.stageLaunch.LaunchWG.Wait()
+		l.workers.Wait()
+	}()
+	steps.releaseByItem["item-a"] = make(chan struct{})
+	steps.releaseByItem["item-b"] = make(chan struct{})
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		ch := make(chan time.Time, 1)
+		ch <- l.cfg.Now().Add(l.fallbackReplanInterval())
+		return ch, func() {}
+	}
+	var result LoopResult
+	if stop, err := l.passMode(ctx, &result); err != nil || stop != "" {
+		t.Fatalf("claim review probe: stop=%q err=%v", stop, err)
+	}
+	assertHeld := func(phase string) {
+		t.Helper()
+		var held int
+		for _, p := range mustPlan(t, l) {
+			if p.decision.Action == ActionHold && p.decision.DeferredBy == "reopen-probe:"+reopenReviewBackend {
+				held++
+			}
+		}
+		if slots, ok := l.scale.reopenRamp.Snapshot()[reopenReviewBackend]; !ok || slots != 0 || held != 1 {
+			t.Fatalf("%s: slots=%d gated=%v held reviews=%d, want reserved probe and one held review", phase, slots, ok, held)
+		}
+	}
+	assertHeld("awaiting stage scan")
+	l.scanAndStage(ctx, &result)
+	l.stageLaunch.StageWG.Wait()
+	assertHeld("awaiting launch scan")
+	l.scanAndLaunch(ctx, &result)
+	select {
+	case <-steps.started:
+	case <-ctx.Done():
+		t.Fatal("coordinators did not launch the probe")
+	}
+	assertHeld("running")
+	fixtureRead(t, f, func(r *store.Reader) error {
+		events, err := r.EventsOfKind(0, dispatchStagedKind)
+		if err == nil && len(events) != 1 {
+			t.Errorf("staged %d reviews, want one", len(events))
+		}
+		return err
+	})
+}

@@ -532,3 +532,104 @@ func TestUnclaimedCoordinatorExitDoesNotBumpEpoch(t *testing.T) {
 		}
 	})
 }
+
+func TestReopenProbeHeldReviewPassesWaitWithoutReplayingAdvance(t *testing.T) {
+	f, l, steps := reopenedReviewFixture(t, "item-a", "item-b")
+	exerciseReopenReviewPasses(t, f, l, steps, 3)
+}
+
+func exerciseReopenReviewPasses(t *testing.T, f refusalLoopFixture, l *Loop, steps *selectiveReleaseSteps, heldTurns int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	for _, id := range []string{"item-a", "item-b"} {
+		steps.releaseByItem[id] = make(chan struct{})
+	}
+	var result LoopResult
+	t.Cleanup(func() {
+		for _, ch := range steps.releaseByItem {
+			select {
+			case <-ch:
+			default:
+				close(ch)
+			}
+		}
+		l.workers.Wait()
+	})
+	waits := 0
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		waits++
+		ch := make(chan time.Time, 1)
+		ch <- l.cfg.Now().Add(l.fallbackReplanInterval())
+		return ch, func() {}
+	}
+	pass := func() {
+		t.Helper()
+		if stop, err := l.passMode(ctx, &result); err != nil || stop != "" {
+			t.Fatalf("pass: stop=%q err=%v", stop, err)
+		}
+	}
+	started := func() string {
+		t.Helper()
+		select {
+		case id := <-steps.started:
+			return id
+		case <-ctx.Done():
+			t.Fatal("review did not start")
+			return ""
+		}
+	}
+	counts := func() [2][3]int {
+		t.Helper()
+		var counts [2][3]int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			for i, id := range []string{"run-item-a-a1-n2", "run-item-b-a1-n2"} {
+				for j, kind := range []string{dispatchStartedKind, "drain.inputs", nodeAdvancedKind} {
+					if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE object_id=? AND kind=?`, id, kind).Scan(&counts[i][j]); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+		return counts
+	}
+	pass()
+	first := started()
+	if result.Dispatched != 1 {
+		t.Fatalf("initial pass dispatched %d reviews, want one probe", result.Dispatched)
+	}
+	before := counts()
+	for _, row := range before {
+		if row[1] > 1 || row[2] != 1 {
+			t.Fatalf("first pass duplicated or lost review transition events: %v", before)
+		}
+	}
+	for i := 0; i < heldTurns; i++ {
+		waits = 0
+		pass()
+		if waits != 1 || result.Dispatched != 1 {
+			t.Fatalf("held turn %d: waits=%d dispatched=%d, want one wait and only the first probe", i, waits, result.Dispatched)
+		}
+		if got := counts(); got != before {
+			t.Fatalf("held turn %d replayed review transition events: before=%v after=%v", i, before, got)
+		}
+	}
+	select {
+	case id := <-steps.started:
+		t.Fatalf("second review %s started before probe completion", id)
+	default:
+	}
+	firstItem := "item-a"
+	if first == "run-item-b-a1-n2" {
+		firstItem = "item-b"
+	} else if first != "run-item-a-a1-n2" {
+		t.Fatalf("unexpected first probe %s", first)
+	}
+	close(steps.releaseByItem[firstItem])
+	l.pushCompletion(receiveHandoffCompletion(t, l))
+	pass()
+	if second := started(); second == first || result.Dispatched != 2 {
+		t.Fatalf("after probe completion: first=%s second=%s dispatched=%d", first, second, result.Dispatched)
+	}
+}

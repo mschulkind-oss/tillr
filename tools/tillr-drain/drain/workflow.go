@@ -410,6 +410,45 @@ func (l *Loop) recordNodeException(ctx context.Context, d Decision, rec run.Reco
 	})
 }
 
+func clearBreakerRetry(d *Decision) {
+	d.BreakerRetryRunID = ""
+	d.BreakerBinding = nil
+	d.BreakerRetryBrief = ""
+}
+
+// Old successor snapshots can carry an ancestor's one-shot authorization.
+// Only a passed spender on the persisted parent chain proves inheritance.
+func clearInheritedBreakerRetry(r *store.Reader, d *Decision) error {
+	if d.RunRequest == nil || d.Workflow == nil || d.NodeIndex <= 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+		return nil
+	}
+	var inherited bool
+	err := r.QueryRow(`WITH RECURSIVE ancestry(run_id) AS (
+		SELECT ?1
+		UNION
+		SELECT json_extract(advance.payload, '$.parent_run_id')
+		FROM ancestry a JOIN events advance ON advance.seq = (
+			SELECT seq FROM events WHERE kind = ?2 AND object_type = 'run' AND object_id = a.run_id
+			ORDER BY seq DESC LIMIT 1
+		)
+		WHERE json_extract(advance.payload, '$.decision.item_id') = ?3
+			AND json_extract(advance.payload, '$.decision.attempt') = ?4
+			AND json_extract(advance.payload, '$.parent_run_id') <> ''
+	)
+	SELECT EXISTS (
+		SELECT 1 FROM events e JOIN node_runs n
+			ON n.item_id = e.object_id AND n.run_id = json_extract(e.payload, '$.retry_run_id')
+		JOIN ancestry a ON a.run_id = n.run_id AND a.run_id <> ?1
+		WHERE e.kind = ?5 AND e.object_id = ?3 AND json_extract(e.payload, '$.mechanic_run_id') = ?6
+			AND n.attempt = ?4 AND n.node_id <> ?7 AND n.outcome = 'passed'
+	)`, d.RunRequest.RunID, nodeAdvancedKind, d.ItemID, d.Attempt,
+		internalplanner.BreakerRetrySpentKind, d.BreakerRetryRunID, d.Workflow.Stages[d.NodeIndex].ID).Scan(&inherited)
+	if err == nil && inherited {
+		clearBreakerRetry(d)
+	}
+	return err
+}
+
 // advanceNode retains the lane and base while replacing the current pending run.
 // The scheduler dispatches it on the next pass, only after settlement releases its
 // examination lease. It never resets the worktree between nodes.
@@ -433,6 +472,7 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	next.Returned = nil
 	next.RetryCandidate = nil
 	next.RepeatedCall = nil
+	clearBreakerRetry(&next)
 	next.WorkerSessionReason = ""
 	// The durable binding remains in node_sessions; only the decision's selected
 	// handle belongs to the finished node and must not leak into its successor.

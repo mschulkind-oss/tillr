@@ -164,22 +164,24 @@ func WaitScale(ctx context.Context, path string, res ScaleResult, timeout, poll 
 // scaleState is the loop's live-scale state: the saved express target, the target each
 // pool last acknowledged, and the gate that serializes scale-pause resumes.
 type scaleState struct {
-	express                atomic.Pointer[int]
-	minLanes               atomic.Pointer[int]
-	mu                     sync.Mutex
-	expressOverride        any
-	hasExpressOverride     bool
-	acked                  map[string]int
-	reopenRamp             reopenramp.Tracker
-	extraRuns              map[string]internalplanner.ActiveRun
-	aimd                   *aimd.Controller
-	aimdLastEval           time.Time
-	aimdReadPSI            func() aimd.PSIReadings
-	hostPressureUntil      time.Time
-	hostPressureStreak     int
-	hostPressureActive     bool
-	hostPressureLastReason string
-	prePauseCompactor      *prepausecompact.Compactor
+	express                     atomic.Pointer[int]
+	minLanes                    atomic.Pointer[int]
+	mu                          sync.Mutex
+	expressOverride             any
+	hasExpressOverride          bool
+	acked                       map[string]int
+	reopenRamp                  reopenramp.Tracker
+	extraRuns                   map[string]internalplanner.ActiveRun
+	aimd                        *aimd.Controller
+	aimdLastEval                time.Time
+	aimdReadPSI                 func() aimd.PSIReadings
+	hostPressureUntil           time.Time
+	hostPressureStreak          int
+	hostPressureActive          bool
+	hostPressureLastReason      string
+	prePauseCompactor           *prepausecompact.Compactor
+	probeToStage, probeToLaunch probeHandoffs // guarded by Loop.mu
+
 	// onAdHocCapWait is a test hook called each time waitAcquireAdHocCapSlot finds no open cap slot.
 	onAdHocCapWait func(runID string)
 }
@@ -826,6 +828,25 @@ func (l *Loop) cancelDecisionProbes(d Decision) {
 	}
 }
 
+// probeHandoffs bridges a wake and the receiving coordinator's run claim.
+// A scan retires only the handoffs it could have seen (all under Loop.mu).
+type probeHandoffs map[string]*bool
+
+func (h *probeHandoffs) enqueue(runID string) {
+	if *h == nil {
+		*h = make(probeHandoffs)
+	}
+	(*h)[runID] = new(bool)
+}
+
+func (h probeHandoffs) scanned(snapshot probeHandoffs) {
+	for id, ticket := range snapshot {
+		if h[id] == ticket {
+			delete(h, id)
+		}
+	}
+}
+
 func (l *Loop) reconcileReopenProbes(r *store.Reader, byRun map[string]*pendingWork) {
 	l.scale.reopenRamp.ReconcileProbes(func(_ string, runID string) reopenramp.ProbeStatus {
 		if rec, err := terminalRecord(r, runID); err == nil && rec != nil {
@@ -844,29 +865,10 @@ func (l *Loop) reconcileReopenProbes(r *store.Reader, byRun map[string]*pendingW
 			l.active[primaryID] || l.activeBrackets[primaryID] ||
 			l.stageLaunch.Stage.Runs[runID] || l.stageLaunch.Stage.Runs[primaryID] ||
 			l.stageLaunch.Launch.Runs[runID] || l.stageLaunch.Launch.Runs[primaryID]
-		stageActive := l.stageLaunch.Stage.Active
-		launchActive := l.stageLaunch.Launch.Active
+		queued := l.scale.probeToStage[primaryID] != nil || l.scale.probeToLaunch[primaryID] != nil
 		l.mu.Unlock()
-		if liveInProc {
+		if liveInProc || (queued && work != nil && !work.Orphaned && !work.Ready && !work.Done) {
 			return reopenramp.ProbeInFlight
-		}
-		if work == nil || work.Orphaned || work.Ready || work.Done {
-			return reopenramp.ProbeMissingOrFailed
-		}
-		if work.NeedsStage && !work.Staged && stageActive {
-			return reopenramp.ProbeInFlight
-		}
-		if work.Staged && launchActive {
-			var started int
-			err := r.QueryRow(
-				`SELECT 1 FROM events WHERE kind IN (?, ?) AND object_id = ? LIMIT 1`,
-				run.AllocateKind, run.WorkerStartedKind, runID,
-			).Scan(&started)
-			if err != nil {
-				// Not yet started in store; launch coordinator is still starting it.
-				return reopenramp.ProbeInFlight
-			}
-			return reopenramp.ProbeMissingOrFailed
 		}
 		return reopenramp.ProbeMissingOrFailed
 	})
