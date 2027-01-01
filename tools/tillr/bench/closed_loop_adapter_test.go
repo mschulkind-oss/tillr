@@ -68,6 +68,13 @@ func TestExtractStructuredAction(t *testing.T) {
 		{"duplicate key", `{"action":"done","action":"split"}`, ""},
 		{"empty", `{}`, ""},
 		{"unfinished", "```json\n{\"action\":\"done\"}", ""},
+		{"prose_trailing_bare_json", "Inspected the squash implementation and likely coverage...\n\nBaseline proof: missing.\n\n{\"action\":\"spike\",\"summary\":\"The multi-commit bug is in squashMessageAndDate.\"}", `"spike"`},
+		{"prose_trailing_bare_json_with_garbage", "Prose\n{\"action\":\"spike\",\"summary\":\"Investigate\"} trailing", ""},
+		{"prose_multiple_bare_json_conflicting", "Prose\n{\"action\":\"done\"}\n{\"action\":\"split\"}", ""},
+		{"prose_trailing_bare_json_multiline", "Prose\n{\n\"action\":\"spike\",\n\"details\":\n{\"summary\":\"Investigate\"}\n}\n  ", `"spike"`},
+		{"prose_trailing_bare_json_duplicate_key", "Prose\n{\"action\":\"done\",\"action\":\"split\"}", ""},
+		{"prose_trailing_bare_json_inside_unfinished_other_fence", "Prose\n```text\n{\"action\":\"done\"}", ""},
+		{"conflicting_fences_with_trailing_bare_json", "```json\n{\"action\":\"done\"}\n```\n```json\n{\"action\":\"split\"}\n```\n{\"action\":\"spike\"}", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			obj, err := ExtractStructuredAction(tc.text)

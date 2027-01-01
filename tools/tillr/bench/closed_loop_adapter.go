@@ -143,8 +143,8 @@ func decodePiAssistantContent(content json.RawMessage) (string, error) {
 	return text.String(), nil
 }
 
-// ExtractStructuredAction accepts a JSON object or a fenced JSON object in prose.
-// Repeated identical blocks are harmless; conflicting blocks or duplicate keys are not.
+// ExtractStructuredAction accepts a standalone object, fenced JSON blocks, or a bare JSON object ending a prose response.
+// Repeated identical fenced blocks are harmless; conflicting blocks or duplicate keys are not.
 func ExtractStructuredAction(text string) (map[string]json.RawMessage, error) {
 	text = strings.TrimSpace(text)
 	if strings.HasPrefix(text, "{") {
@@ -152,8 +152,10 @@ func ExtractStructuredAction(text string) (map[string]json.RawMessage, error) {
 	}
 	var blocks []string
 	var block strings.Builder
+	var bareSuffix string
 	inJSON, inOther := false, false
-	for line := range strings.SplitSeq(text, "\n") {
+	for remaining := text; remaining != ""; {
+		line, rest, _ := strings.Cut(remaining, "\n")
 		switch trimmed := strings.TrimSpace(line); {
 		case inOther:
 			if trimmed == "```" {
@@ -172,7 +174,14 @@ func ExtractStructuredAction(text string) (map[string]json.RawMessage, error) {
 			inJSON = true
 		case strings.HasPrefix(trimmed, "```"):
 			inOther = true
+		case bareSuffix == "" && strings.HasPrefix(line, "{"):
+			// Keep the first candidate so a later object cannot hide earlier invalid or conflicting JSON.
+			bareSuffix = remaining
 		}
+		remaining = rest
+	}
+	if !inJSON && len(blocks) == 0 && bareSuffix != "" {
+		return decodeActionObject(bareSuffix)
 	}
 	if inJSON || len(blocks) == 0 {
 		return nil, errors.New("expected a JSON object or a complete fenced JSON block")
