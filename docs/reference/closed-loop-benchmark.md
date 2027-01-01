@@ -199,9 +199,9 @@ review yet). No policy is tuned by importing these labels.
 
 ## Case 1 checkpoint replay
 
-Use the same version 1 format with exactly three cases: `checkpoint.kind` is
-`tricky`, `forced-split`, or `spike`, once each. These are the three decisions
-in the [Case 1 replay design](../design/closed-loop-drain-and-seat-contracts.md#replays-test-the-contract-before-the-backlog-is-admitted),
+For the full pilot, use the same version 1 format with exactly three cases:
+`checkpoint.kind` is `tricky`, `forced-split`, or `spike`, once each. These are
+the three decisions in the [Case 1 replay design](../design/closed-loop-drain-and-seat-contracts.md#replays-test-the-contract-before-the-backlog-is-admitted),
 not three policy switches. In addition to the common fields, put `candidate_sha`
 and `amendment_sha256` in each case's `checkpoint` object. The latter is the
 SHA-256 of the effective, amended `brief.md` bytes, not the raw user request.
@@ -227,8 +227,9 @@ the current retry. After adding the checkpoint and its two-ref bundle, compute
 `inputs_sha256` with `bench.ClosedLoopInputsDigest`; do not reuse the digest
 written before those inputs were added.
 
-Set the manifest's `pilot_witnesses` object with `missing_authorization`,
-`invalid_schema`, `resume_fault`, and `case2_offered_landing`. Each entry has a
+For the full pilot, set the manifest's `pilot_witnesses` object with
+`missing_authorization`, `invalid_schema`, `resume_fault`, and
+`case2_offered_landing`. Each entry has a
 `fixture` identifying the executed deterministic test and a `verdict` recording
 what it proved. The benchmark carries these manifest-bound witness results into
 the report; it does not rerun them via the model adapter. Case 2 is evidence of
@@ -261,6 +262,33 @@ proof only and cannot establish convergence. Keep structured failure and timeout
 evidence when available. Unknown attempts, timing or spend must not be filled
 with old measurements. Record surveys and import only actual human judgments
 as described above.
+
+### Run a focused replay
+
+Set `"mode": "replay"` at the top level of the manifest and list only the cases
+you want to run. At least one case is required. You can omit `pilot_witnesses`;
+if supplied, the packet must still be complete. Keep the original input pins,
+admission controls, and executable digests. The mode does not change how the
+harness dispatches the selected cases or what it accepts as proof.
+
+For Case 1 Slice 1 alone, set `MANIFEST` to a replay manifest with only the
+frozen Slice 1 case in `cases`. Set `RUNNER`, `REVIEWER`, and `STORE_BIN` to
+absolute paths to the pinned runner, pinned reviewer, and `tillr-store`
+executables. Run from the repository root:
+
+```sh
+go -C tools/tillr run ./cmd/tillr-bench closed-loop --manifest "$MANIFEST" --check
+replay_dir=$(mktemp -d -p /var/tmp tillr-slice-1.XXXXXX)
+go -C tools/tillr run ./cmd/tillr-bench closed-loop --manifest "$MANIFEST" \
+  --scratch "$replay_dir" --store-bin "$STORE_BIN" --runner "$RUNNER" \
+  --reviewer "$REVIEWER" > "$replay_dir/results.json"
+```
+
+Use an absolute manifest path with `go -C`. If Slice 1 uses a Case 1 checkpoint,
+check that it reports `verified`: `missing-input` exits successfully but does
+not dispatch that case. For other items, use ordinary frozen cases unless they
+are replaying a Case 1 checkpoint. `closed-loop snapshot` records evidence; its
+`snapshot.json` is not a runnable manifest.
 
 ### E2 offline verification (2026-12-30)
 

@@ -277,6 +277,37 @@ func TestPilotCheckpointReplay(t *testing.T) {
 			t.Fatalf("child proof: %+v", got)
 		}
 	}
+	t.Run("focused spike checkpoint", func(t *testing.T) {
+		focused := manifest
+		focused.Mode = "replay"
+		focused.Cases = manifest.Cases[2:]
+		focused.PilotWitnesses = nil
+		path := filepath.Join(t.TempDir(), "manifest.json")
+		writeJSON(path, focused)
+		plan, err := bench.LoadClosedLoopManifest(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputs := plan.CheckpointInputs()
+		if len(inputs) != 1 || inputs[0].Case != "spike" || inputs[0].Status != "verified" {
+			t.Fatalf("unexpected checkpoint inputs: %+v", inputs)
+		}
+		stores, worktrees = nil, nil
+		clear(sessions)
+		report, err := plan.RunClosedLoop(ctx, t.TempDir(), storeBin(t), runner, reviewer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.PilotWitnesses != nil || len(report.Rows) != 2*focused.Repetitions {
+			t.Fatalf("unexpected focused report: %+v", report)
+		}
+		for _, row := range report.Rows {
+			if row.Case != "spike" || row.Enabled && (!row.Observation.Converged || row.Quality == nil || row.Quality.Evidence != "pass") {
+				t.Fatalf("unexpected focused row: %+v", row)
+			}
+		}
+	})
+
 	// Leave behind an old outcome, remove only the candidate checkpoint input, and
 	// verify that the other two cases still run but the lost checkpoint never does.
 	lost := filepath.Join(records, "spike")

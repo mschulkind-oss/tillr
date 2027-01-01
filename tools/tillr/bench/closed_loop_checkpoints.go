@@ -95,13 +95,13 @@ func (m ClosedLoopManifest) validateCheckpoints() error {
 			return fmt.Errorf("case %s: incomplete checkpoint pins", c.ID)
 		}
 	}
-	if len(seen) == 0 && m.PilotWitnesses == nil {
-		return nil
-	}
-	if len(seen) != 3 || len(m.Cases) != 3 || m.PilotWitnesses == nil {
+	w := m.PilotWitnesses
+	if m.Mode != "replay" && (len(seen) != 0 || w != nil) && (len(seen) != 3 || len(m.Cases) != 3 || w == nil) {
 		return errors.New("pilot manifests require exactly the three Case 1 checkpoints and the separate witness packet")
 	}
-	w := m.PilotWitnesses
+	if w == nil {
+		return nil
+	}
 	for _, witness := range []PilotWitness{w.MissingAuthorization, w.InvalidSchema, w.ResumeFault, w.Case2OfferedLanding} {
 		if strings.TrimSpace(witness.Fixture) == "" || strings.TrimSpace(witness.Verdict) == "" {
 			return errors.New("each pilot witness requires a fixture and verdict")

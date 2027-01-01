@@ -28,6 +28,7 @@ const ClosedLoopVersion = 1
 // its effective policy identity differ; a switch never changes production config.
 type ClosedLoopManifest struct {
 	Version        int                    `json:"version"`
+	Mode           string                 `json:"mode,omitempty"` // replay opts out of the full pilot matrix requirement
 	Records        string                 `json:"records"`
 	ContractID     string                 `json:"contract_id"`
 	Contract       string                 `json:"contract"`
@@ -129,6 +130,9 @@ func LoadClosedLoopManifest(ctx context.Context, path string) (*ClosedLoopPlan, 
 func (m ClosedLoopManifest) validate() error {
 	if m.Version != ClosedLoopVersion {
 		return fmt.Errorf("unsupported closed-loop manifest version %d", m.Version)
+	}
+	if m.Mode != "" && m.Mode != "replay" {
+		return fmt.Errorf("unknown closed-loop manifest mode %q", m.Mode)
 	}
 	for _, field := range []string{m.Records, m.ContractID, m.Contract, m.Model, m.RunnerID, m.ReviewerID, m.SampleRule, m.Rubric} {
 		if strings.TrimSpace(field) == "" {

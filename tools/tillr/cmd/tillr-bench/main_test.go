@@ -276,6 +276,62 @@ func TestClosedLoopCheckFixtureAdmission(t *testing.T) {
 	}
 }
 
+func TestClosedLoopCheckCheckpointManifestModes(t *testing.T) {
+	checkpoint := func(id, kind string) bench.ClosedLoopCase {
+		return bench.ClosedLoopCase{ID: id, Project: "test", Checkpoint: &bench.Case1Checkpoint{Kind: kind}}
+	}
+	spike := checkpoint("slice-1", "spike")
+	pilot := []bench.ClosedLoopCase{checkpoint("tricky", "tricky"), checkpoint("forced-split", "forced-split"), spike}
+	witness := bench.PilotWitness{Fixture: "fixture", Verdict: "pass"}
+	witnesses := &bench.PilotWitnesses{MissingAuthorization: witness, InvalidSchema: witness, ResumeFault: witness, Case2OfferedLanding: witness}
+	badProof := spike
+	badProof.Admission = &bench.ClosedLoopAdmission{ProofCmd: []string{" "}, ReferencePatch: "reference.patch"}
+	partialPins := spike
+	partialPins.BaseSHA = strings.Repeat("a", 40)
+	missingProject := spike
+	missingProject.Project = ""
+	for _, tc := range []struct {
+		name, mode string
+		cases      []bench.ClosedLoopCase
+		witnesses  *bench.PilotWitnesses
+		code       int
+		want       string
+	}{
+		{"focused checkpoint without witnesses", "replay", []bench.ClosedLoopCase{spike}, nil, 0, "slice-1: missing-input (no frozen checkpoint pins)"},
+		{"focused subset with witnesses", "replay", pilot[1:], witnesses, 0, "forced-split: missing-input (no frozen checkpoint pins)"},
+		{"legacy pilot", "", pilot, witnesses, 0, "tricky: missing-input (no frozen checkpoint pins)"},
+		{"legacy subset rejected", "", pilot[1:], witnesses, 1, "pilot manifests require exactly the three Case 1 checkpoints"},
+		{"legacy pilot without witnesses rejected", "", pilot, nil, 1, "pilot manifests require exactly the three Case 1 checkpoints"},
+		{"empty replay rejected", "replay", nil, nil, 1, "cases and comparisons are required"},
+		{"duplicate case rejected", "replay", []bench.ClosedLoopCase{spike, spike}, nil, 1, "invalid or duplicate frozen case"},
+		{"duplicate checkpoint kind rejected", "replay", []bench.ClosedLoopCase{spike, checkpoint("other", "spike")}, nil, 1, "duplicate Case 1 checkpoint"},
+		{"missing project rejected", "replay", []bench.ClosedLoopCase{missingProject}, nil, 1, "invalid or duplicate frozen case"},
+		{"partial pins rejected", "replay", []bench.ClosedLoopCase{partialPins}, nil, 1, "incomplete checkpoint pins"},
+		{"invalid proof rejected", "replay", []bench.ClosedLoopCase{badProof}, nil, 1, "fixture admission needs proof_cmd and reference_patch"},
+		{"incomplete witnesses rejected", "replay", []bench.ClosedLoopCase{spike}, &bench.PilotWitnesses{}, 1, "each pilot witness requires a fixture and verdict"},
+		{"unknown mode rejected", "typo", pilot, witnesses, 1, "unknown closed-loop manifest mode"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := bench.ClosedLoopManifest{Version: bench.ClosedLoopVersion, Mode: tc.mode, Records: "records", ContractID: "test", Contract: "contract", Model: "model",
+				RunnerID: strings.Repeat("a", 64), ReviewerID: strings.Repeat("b", 64),
+				Limits: bench.ClosedLoopLimits{TimeoutMS: 10000, MaxAttempts: 1, MaxTokens: 100}, SampleRule: "fixture", Rubric: "passing proof",
+				Cases: tc.cases, PilotWitnesses: tc.witnesses, Comparisons: []bench.ClosedLoopComparison{{Switch: "spikes", ControlPolicy: "off", TreatmentPolicy: "on"}}, Repetitions: 1}
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "manifest.json")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			code, out, errs := runCLI("closed-loop", "--manifest", path, "--check")
+			if code != tc.code || !strings.Contains(out+errs, tc.want) {
+				t.Fatalf("exit %d: stdout %q, stderr %q", code, out, errs)
+			}
+		})
+	}
+}
+
 func TestClosedLoopSnapshotCommand(t *testing.T) {
 	for _, tc := range []struct {
 		args     []string
